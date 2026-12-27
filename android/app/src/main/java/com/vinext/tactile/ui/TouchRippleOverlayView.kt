@@ -1,0 +1,115 @@
+package com.vinext.tactile.ui
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.os.SystemClock
+import android.util.AttributeSet
+import android.view.MotionEvent
+import android.view.View
+import androidx.input.motionprediction.MotionEventPredictor
+import com.vinext.tactile.core.NativeTactileEngine
+
+/**
+ * Lightweight glowing trajectory visualizer showing filtered touch curves and
+ * predicted lookahead dots (MotionEventPredictor + native 1€ predictor).
+ * Zero per-frame heap allocation on the hot path.
+ */
+class TouchRippleOverlayView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+    defStyleAttr: Int = 0,
+) : View(context, attrs, defStyleAttr) {
+
+    private val trailCapacity = 32
+    private val xs = FloatArray(trailCapacity)
+    private val ys = FloatArray(trailCapacity)
+    private var count = 0
+    private var head = 0
+    private var predX = -1f
+    private var predY = -1f
+    private var lastTouchMs = 0L
+
+    private val outBuf = FloatArray(8)
+    private val path = Path()
+    private val predictor: MotionEventPredictor? = try {
+        MotionEventPredictor.newInstance(this)
+    } catch (_: Throwable) {
+        null
+    }
+
+    private val trailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 7f
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        color = 0xAA38BDF8.toInt()
+    }
+
+    private val predPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0xDDE0F2FE.toInt()
+    }
+
+    fun recordMotionEvent(event: MotionEvent) {
+        predictor?.record(event)
+        val tsUs = SystemClock.elapsedRealtimeNanos() / 1000L
+        val action = when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> 0
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> 1
+            MotionEvent.ACTION_CANCEL -> 3
+            else -> 2
+        }
+        val decision = NativeTactileEngine.processTouchSafe(
+            timestampUs = tsUs,
+            pointerId = event.getPointerId(event.actionIndex),
+            action = action,
+            x = event.x,
+            y = event.y,
+            pressure = event.pressure,
+            touchMajor = event.touchMajor,
+            outBuf = outBuf,
+        )
+        if (decision == NativeTactileEngine.DECISION_PASS) {
+            xs[head] = outBuf[2]
+            ys[head] = outBuf[3]
+            head = (head + 1) % trailCapacity
+            if (count < trailCapacity) count++
+            predX = outBuf[4]
+            predY = outBuf[5]
+
+            // Blend with Jetpack MotionEventPredictor when hardware supports it
+            predictor?.predict()?.let { predicted ->
+                predX = (predX + predicted.x) * 0.5f
+                predY = (predY + predicted.y) * 0.5f
+                predicted.recycle()
+            }
+            lastTouchMs = SystemClock.uptimeMillis()
+            postInvalidateOnAnimation()
+        }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val age = SystemClock.uptimeMillis() - lastTouchMs
+        if (count < 2 || age > 900L) return
+
+        val fade = (1f - age / 900f).coerceIn(0f, 1f)
+        trailPaint.alpha = (180f * fade).toInt()
+        predPaint.alpha = (225f * fade).toInt()
+
+        path.reset()
+        val start = if (count < trailCapacity) 0 else head
+        for (i in 0 until count) {
+            val idx = (start + i) % trailCapacity
+            if (i == 0) path.moveTo(xs[idx], ys[idx]) else path.lineTo(xs[idx], ys[idx])
+        }
+        canvas.drawPath(path, trailPaint)
+
+        if (predX >= 0f && predY >= 0f) {
+            canvas.drawCircle(predX, predY, 10f, predPaint)
+        }
+        postInvalidateOnAnimation()
+    }
+}

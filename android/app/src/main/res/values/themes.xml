@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.ViNextTactile" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/vt_primary</item>
+        <item name="colorOnPrimary">@color/vt_on_primary</item>
+        <item name="colorPrimaryContainer">@color/vt_primary_container</item>
+        <item name="colorOnPrimaryContainer">@color/vt_on_primary_container</item>
+        <item name="colorSecondary">@color/vt_secondary</item>
+        <item name="android:colorBackground">@color/vt_background</item>
+        <item name="colorSurface">@color/vt_surface</item>
+        <item name="colorOnSurface">@color/vt_on_surface</item>
+        <item name="colorOnSurfaceVariant">@color/vt_on_surface_variant</item>
+        <item name="android:statusBarColor">@color/vt_background</item>
+        <item name="android:navigationBarColor">@color/vt_surface_card</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>
