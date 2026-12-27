@@ -12,7 +12,12 @@ adb wait-for-device
 adb shell getprop ro.build.version.sdk
 
 echo "[Tier3] Launching ViNext Tactile MainActivity..."
-adb shell am start -W -n com.vinext.tactile/.ui.MainActivity
+START_OUT="$(adb shell am start -W -n com.vinext.tactile/.ui.MainActivity 2>&1)"
+echo "$START_OUT"
+if echo "$START_OUT" | grep -q "Error:"; then
+  echo "::error::Failed to launch MainActivity: $START_OUT"
+  exit 1
+fi
 
 echo "[Tier3] Injecting hardware environment: AC off, temp=41C, flat on table (0:0:9.8)..."
 adb emu power ac off || true

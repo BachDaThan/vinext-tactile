@@ -113,6 +113,7 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
             bash -eo pipefail -c 'gradle -p android :app:connectedDebugAndroidTest --no-daemon --stacktrace 2>&1 | tee /tmp/tier3.log'
+            bash -eo pipefail -c 'gradle -p android :app:installDebug --no-daemon --stacktrace 2>&1 | tee -a /tmp/tier3.log'
             bash -eo pipefail -c 'bash scripts/uinput_touch_injector.sh 2>&1 | tee -a /tmp/tier3.log'
       - name: Annotate Tier 3 failure summary
         if: failure()
