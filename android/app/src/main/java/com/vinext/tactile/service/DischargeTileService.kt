@@ -3,7 +3,7 @@ package com.vinext.tactile.service
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.widget.Toast
-import com.vinext.tactile.core.ShizukuDisplayBridge
+import com.vinext.tactile.core.ZeroShizukuFlushCoordinator
 
 class DischargeTileService : TileService() {
 
@@ -17,14 +17,8 @@ class DischargeTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        ShizukuDisplayBridge.triggerDischarge(150L) { result ->
-            val msg = when (result) {
-                is ShizukuDisplayBridge.DischargeResult.HardwarePulse ->
-                    "Đã xả tụ phần cứng ${result.durationMs}ms (Shizuku)"
-                is ShizukuDisplayBridge.DischargeResult.SoftRollback ->
-                    "Đã xả tụ mềm & rollback lõi C11"
-            }
-            Toast.makeText(applicationContext, msg, Toast.LENGTH_SHORT).show()
+        ZeroShizukuFlushCoordinator.execute(applicationContext, manualTrigger = true) { outcome ->
+            Toast.makeText(applicationContext, outcome.summary, Toast.LENGTH_SHORT).show()
         }
     }
 }

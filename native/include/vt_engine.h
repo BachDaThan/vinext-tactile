@@ -8,27 +8,37 @@
 #include "vt_dbscan_policy.h"
 #include "vt_safety.h"
 #include "vt_afk_guard.h"
+#include "vt_ghost_mirror.h"
+#include "vt_mezo.h"
+#include "vt_heat_hyst.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* Complete engine state — statically sized to fit inside 8 KB L1 cache budget */
+/* Complete engine state — statically sized to fit inside 8 KB L1 cache budget.
+ * Note: post-quantum OTA verifier (vt_pq_verify.c) intentionally stays OUT of
+ * this struct so the hot-path touch state stays ultra-compact in L1 cache. */
 typedef struct vt_engine {
-    uint32_t               magic;
-    uint32_t               abi_version;
-    vt_config_t            cfg;
-    vt_telemetry_t         tel;
-    vt_one_euro_state_t    one_euro;
-    vt_lif_fifo_state_t    lif_fifo;
-    vt_pino_thermal_state_t pino;
+    uint32_t                 magic;
+    uint32_t                 abi_version;
+    uint32_t                 gate_depth;     /* Single-gate reentrancy/health guard */
+    uint32_t                 gate_reserved;
+    vt_config_t              cfg;
+    vt_telemetry_t           tel;
+    vt_one_euro_state_t      one_euro;
+    vt_lif_fifo_state_t      lif_fifo;
+    vt_pino_thermal_state_t  pino;
     vt_dbscan_policy_state_t dbscan;
-    vt_safety_state_t      safety;
-    vt_afk_guard_state_t   afk;
-    uint64_t               last_event_ts_us;
+    vt_safety_state_t        safety;
+    vt_afk_guard_state_t     afk;
+    vt_ghost_mirror_state_t  mirror;
+    vt_mezo_state_t          mezo;
+    vt_heat_hyst_state_t     heat_hyst;
+    uint64_t                 last_event_ts_us;
 } vt_engine_t;
 
-#define VT_ENGINE_MAGIC 0x56544143u /* 'VTAC' */
+#define VT_ENGINE_MAGIC 0x56544132u /* 'VTA2' (v2.0 Chrono-Phase) */
 
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert(sizeof(vt_engine_t) <= VT_MAX_STATE_BYTES,
@@ -47,14 +57,28 @@ void vt_engine_init(vt_engine_t *eng, const vt_config_t *cfg);
 /* Update runtime configuration (sanitizes unsafe values). */
 void vt_engine_configure(vt_engine_t *eng, const vt_config_t *cfg);
 
-/* Main < 1 us zero-allocation hot path. */
+/* Main < 1 us zero-allocation hot path (uses default prediction_ms horizon). */
 void vt_engine_process_touch(
     vt_engine_t *eng,
     const vt_touch_event_t *ev,
     vt_touch_output_t *out
 );
 
-/* Feed BatteryManager telemetry into PINO 1D heat PDE predictor. */
+/* VSync-locked hot path: clamps prediction strictly to upcoming Choreographer VSync deadline. */
+void vt_engine_process_touch_vsync(
+    vt_engine_t *eng,
+    const vt_touch_event_t *ev,
+    uint64_t next_vsync_us,
+    vt_touch_output_t *out
+);
+
+/* Notify engine that the user tapped manual capacitor discharge (triggers O(1) MeZO update). */
+void vt_engine_notify_manual_discharge(vt_engine_t *eng, uint64_t now_us);
+
+/* Reset MeZO tuned parameters back to hardware profile defaults. */
+void vt_engine_reset_mezo(vt_engine_t *eng);
+
+/* Feed BatteryManager telemetry into PINO 1D heat PDE + HeatGuard Hysteresis. */
 void vt_engine_update_thermal(
     vt_engine_t *eng,
     uint64_t now_us,

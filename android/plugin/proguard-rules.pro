@@ -1,0 +1,2 @@
+-keep class com.vinext.tactile.plugin.** { *; }
+-keepattributes SourceFile,LineNumberTable

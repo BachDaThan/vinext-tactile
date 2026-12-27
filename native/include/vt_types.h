@@ -11,7 +11,7 @@ extern "C" {
 /* --------------------------------------------------------------------------
  * Compile-time resource bounds (Zero-Allocation L1-Cache Budget: <= 8 KB)
  * -------------------------------------------------------------------------- */
-#define VT_ENGINE_ABI_VERSION      1u
+#define VT_ENGINE_ABI_VERSION      2u
 #define VT_MAX_STATE_BYTES         8192u
 #define VT_MAX_POINTERS            10u
 #define VT_LIF_RING_CAPACITY       32u
@@ -28,6 +28,8 @@ extern "C" {
 #define VT_LIF_TAU_MS              15.0f       /* 15 ms spike decay */
 #define VT_AFK_DISCHARGE_MS        150u        /* 150 ms pickup pulse */
 #define VT_DEFAULT_MAX_RATE_CPS    15.0f       /* >15 taps/sec debounce limit */
+#define VT_HEAT_HYST_ENGAGE_C      38.5f       /* Engage strict thermal guard */
+#define VT_HEAT_HYST_RELEASE_C     36.5f       /* Release hysteresis floor */
 
 /* Hardware panel profile classification */
 typedef enum vt_panel_profile {
@@ -53,7 +55,8 @@ typedef enum vt_decision {
     VT_DECISION_BYPASS_SAFE_ZONE = 4, /* Status/nav bar exclusion pass-through */
     VT_DECISION_BYPASS_FAIL_OPEN = 5, /* Watchdog / emergency chord bypass */
     VT_DECISION_BYPASS_DISABLED  = 6, /* Engine paused or SCREEN_OFF zero-drain */
-    VT_DECISION_INVALID_INPUT    = 7  /* NaN/Inf/malformed input dropped safely */
+    VT_DECISION_INVALID_INPUT    = 7, /* NaN/Inf/malformed input dropped safely */
+    VT_DECISION_DROP_GHOST_MIRROR = 8 /* Kinematic symmetric ghost-mirror phantom */
 } vt_decision_t;
 
 /* Input event (32 bytes, trivially copyable across JNI) */
@@ -85,6 +88,8 @@ typedef struct vt_touch_output {
 #define VT_OUT_FLAG_THERMAL_THROTTLE   (1u << 3)
 #define VT_OUT_FLAG_DISCHARGE_REQUEST  (1u << 4)
 #define VT_OUT_FLAG_ZERO_DRAIN         (1u << 5)
+#define VT_OUT_FLAG_HEAT_HYST_ENGAGED  (1u << 6)
+#define VT_OUT_FLAG_FLUSH_RECOMMENDED  (1u << 7)
 
 /* Feature bitmask configurable from Kotlin UI */
 #define VT_FEAT_ONE_EURO     (1u << 0)
@@ -94,7 +99,11 @@ typedef struct vt_touch_output {
 #define VT_FEAT_DBSCAN       (1u << 4)
 #define VT_FEAT_PALM_WET     (1u << 5)
 #define VT_FEAT_AFK_GUARD    (1u << 6)
-#define VT_FEAT_ALL          (0x7Fu)
+#define VT_FEAT_VSYNC_LOCK   (1u << 7)
+#define VT_FEAT_GHOST_MIRROR (1u << 8)
+#define VT_FEAT_MEZO_TUNE    (1u << 9)
+#define VT_FEAT_HEAT_HYST    (1u << 10)
+#define VT_FEAT_ALL          (0x7FFu)
 
 /* Runtime configuration block */
 typedef struct vt_config {
@@ -127,17 +136,21 @@ typedef struct vt_telemetry {
     uint64_t dropped_duplicates;
     uint64_t dropped_ghosts;
     uint64_t dropped_palms;
+    uint64_t dropped_mirrors;
     uint64_t dropped_invalid;
     uint64_t watchdog_trips;
     uint64_t rollbacks;
     uint64_t discharge_triggers;
     uint64_t emergency_trips;
+    uint64_t mezo_updates;
     float    battery_temp_c;
     float    ic_temp_c;
     float    battery_current_ma;
     float    buffer_pressure;
     float    lif_potential;
     float    thermal_tighten;   /* [0..1] policy tightening from heat */
+    float    tuned_beta;        /* MeZO-tuned 1€ beta */
+    float    tuned_tau_ms;      /* MeZO-tuned LIF tau (ms) */
     uint32_t last_latency_ns;
     uint32_t active_pointers;
     uint32_t hotspot_cells;
@@ -145,6 +158,9 @@ typedef struct vt_telemetry {
     uint8_t  emergency_bypass;
     uint8_t  watchdog_open;
     uint8_t  zero_drain;
+    uint8_t  heat_hyst_engaged;
+    uint8_t  flush_recommended;
+    uint8_t  pad_tel[2];
 } vt_telemetry_t;
 
 /* Fast finite check avoiding libm macro quirks across C11/C++17 */

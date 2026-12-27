@@ -2,7 +2,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Zero-Root permissions only: no ptrace, no root, no memory injection -->
+    <!-- Split-Substrate Core APK: zero accessibility service permission so Google Play Protect
+         Enhanced Fraud Protection allows smooth 1-tap installation & OTA updates. -->
+    <permission
+        android:name="com.vinext.tactile.permission.SUBSTRATE_BRIDGE"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="com.vinext.tactile.permission.SUBSTRATE_BRIDGE" />
+
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
@@ -10,12 +16,22 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
+
+    <queries>
+        <package android:name="com.vinext.tactile.plugin" />
+        <package android:name="moe.shizuku.privileged.api" />
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
 
     <uses-feature android:name="android.hardware.touchscreen" android:required="true" />
     <uses-feature android:name="android.hardware.touchscreen.multitouch" android:required="false" />
@@ -60,18 +76,15 @@
                 android:value="tactile_touch_shield_and_afk_guard" />
         </service>
 
-        <service
-            android:name=".service.TactileAccessibilityService"
+        <!-- Signature-protected receiver listening to hardware emergency chord from Guard Plugin -->
+        <receiver
+            android:name=".service.EmergencyChordReceiver"
             android:exported="true"
-            android:label="@string/accessibility_service_label"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            android:permission="com.vinext.tactile.permission.SUBSTRATE_BRIDGE">
             <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
+                <action android:name="com.vinext.tactile.action.EMERGENCY_CHORD" />
             </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/accessibility_service_config" />
-        </service>
+        </receiver>
 
         <service
             android:name=".service.DischargeTileService"

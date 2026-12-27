@@ -107,5 +107,12 @@ class TactileInstrumentedTest {
             imuT += 50_000L
         }
         assertTrue("Pickup should trigger 150ms discharge!", pickupTriggered)
+
+        // v2.0 Chrono-Phase verification: ABI == 2, MeZO updates, Ghost-Mirror & HeatGuard Hysteresis
+        val snapBefore = NativeTactileEngine.getTelemetrySnapshot()
+        assertEquals(2, snapBefore.abiVersion)
+        NativeTactileEngine.notifyManualDischargeSafe(imuT + 100_000L)
+        val snapAfter = NativeTactileEngine.getTelemetrySnapshot()
+        assertTrue("MeZO should record manual discharge tuning", snapAfter.mezoUpdates > snapBefore.mezoUpdates)
     }
 }

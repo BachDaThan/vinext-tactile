@@ -8,6 +8,7 @@
 
 void vt_lif_fifo_reset(vt_lif_fifo_state_t *st) {
     memset(st, 0, sizeof(*st));
+    st->tau_ms = VT_LIF_TAU_MS;
 }
 
 static void push_ring(vt_lif_fifo_state_t *st, uint64_t ts_us, uint16_t cell_idx, uint8_t is_down) {
@@ -32,8 +33,9 @@ void vt_lif_fifo_tick(vt_lif_fifo_state_t *st, uint64_t now_us, const vt_config_
     float dt_ms = vt_clampf((float)(now_us - st->last_decay_us) * 1e-3f, 0.0f, 1000.0f);
     st->last_decay_us = now_us;
 
-    /* LIF leaky integration decay with tau = 15 ms */
-    float decay = vt_fast_exp_neg(dt_ms / VT_LIF_TAU_MS);
+    /* LIF leaky integration decay with MeZO-tuned tau (default 15 ms) */
+    float tau = (st->tau_ms >= 5.0f && st->tau_ms <= 40.0f) ? st->tau_ms : VT_LIF_TAU_MS;
+    float decay = vt_fast_exp_neg(dt_ms / tau);
     st->membrane_v *= decay;
 
     /* Simulated controller drain rate proportional to refresh Hz & FIFO capacity */

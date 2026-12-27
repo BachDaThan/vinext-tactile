@@ -28,8 +28,8 @@ import com.vinext.tactile.ViNextTactileApp
 import com.vinext.tactile.core.AfkGuardController
 import com.vinext.tactile.core.HardwareProfiler
 import com.vinext.tactile.core.NativeTactileEngine
-import com.vinext.tactile.core.ShizukuDisplayBridge
 import com.vinext.tactile.core.ThermalTelemetry
+import com.vinext.tactile.core.ZeroShizukuFlushCoordinator
 import com.vinext.tactile.ui.MainActivity
 import com.vinext.tactile.ui.TouchRippleOverlayView
 
@@ -113,7 +113,7 @@ class TactileOverlayService : Service() {
                 updateFloatingKeepScreenOn(active)
             },
             onPickupDischarge = {
-                ShizukuDisplayBridge.triggerDischarge(150L) {}
+                ZeroShizukuFlushCoordinator.execute(this, manualTrigger = false)
             },
         )
 
@@ -133,7 +133,7 @@ class TactileOverlayService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_DISCHARGE -> {
-                ShizukuDisplayBridge.triggerDischarge(150L) {}
+                ZeroShizukuFlushCoordinator.execute(this, manualTrigger = true)
             }
             ACTION_SYNC -> syncOverlayViews()
         }
@@ -231,7 +231,7 @@ class TactileOverlayService : Service() {
                 MotionEvent.ACTION_UP -> {
                     if (!moved) {
                         v.performClick()
-                        ShizukuDisplayBridge.triggerDischarge(150L) {}
+                        ZeroShizukuFlushCoordinator.execute(this, manualTrigger = true)
                     }
                     // Auto-dim after 3 seconds so it never blocks the mini-map
                     handler.postDelayed(autoDimRunnable, 3000L)

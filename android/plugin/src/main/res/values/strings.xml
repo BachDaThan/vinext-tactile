@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plugin_app_name">ViNext Tactile Guard Plugin</string>
+    <string name="plugin_service_label">ViNext Tactile Guard Plugin</string>
+    <string name="plugin_service_description">Gói mở rộng 0-Root siêu nhẹ của ViNext Tactile: bắn xung Safe-Null 1ms giải phóng hàng đợi cảm ứng tại biên chết và lắng nghe phím cứng Volume Up + Volume Down giữ 1.5s để tắt khẩn cấp. Không đọc nội dung màn hình.</string>
+</resources>

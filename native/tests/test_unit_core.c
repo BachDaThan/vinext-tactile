@@ -207,6 +207,88 @@ static void test_afk_guard_pickup_discharge(void) {
     printf("  [unit] IMU AFK guard & 150ms pickup discharge OK\n");
 }
 
+static void test_v2_vsync_extrapolation(void) {
+    vt_config_t cfg;
+    vt_config_init_default(&cfg, VT_PROFILE_REPLACEMENT_5PT);
+    cfg.features = VT_FEAT_ONE_EURO | VT_FEAT_PREDICTOR | VT_FEAT_VSYNC_LOCK;
+    vt_engine_init(&g_eng, &cfg);
+
+    vt_touch_output_t out_short, out_long;
+    vt_touch_event_t ev = {100000ULL, 0, VT_ACTION_DOWN, 200.0f, 1200.0f, 0.5f, 20.0f};
+    vt_engine_process_touch_vsync(&g_eng, &ev, 116667ULL, &out_short);
+
+    for (int i = 1; i <= 10; ++i) {
+        ev.timestamp_us = 100000ULL + (uint64_t)i * 8000ULL;
+        ev.action = VT_ACTION_MOVE;
+        ev.x = 200.0f + (float)i * 25.0f;
+        /* Next VSync is only 2ms away -> short lead, no overshoot */
+        vt_engine_process_touch_vsync(&g_eng, &ev, ev.timestamp_us + 2000ULL, &out_short);
+    }
+    ev.timestamp_us += 8000ULL;
+    ev.x += 25.0f;
+    /* Next VSync is 15ms away -> larger lead clamped to 60Hz frame (16.67ms) */
+    vt_engine_process_touch_vsync(&g_eng, &ev, ev.timestamp_us + 15000ULL, &out_long);
+
+    assert(out_short.predicted_x > out_short.filtered_x);
+    assert(out_long.predicted_x > out_short.predicted_x + 15.0f);
+    printf("  [unit-v2] VSync-locked extrapolation OK (2ms->%.1f vs 15ms->%.1f)\n",
+           out_short.predicted_x, out_long.predicted_x);
+}
+
+static void test_v2_ghost_mirror_disentangler(void) {
+    vt_config_t cfg;
+    vt_config_init_default(&cfg, VT_PROFILE_REPLACEMENT_5PT);
+    cfg.features = VT_FEAT_GHOST_MIRROR;
+    vt_engine_init(&g_eng, &cfg);
+
+    vt_touch_output_t out;
+    /* Real pointer at (200, 1200) moving right */
+    vt_touch_event_t r0 = {100000ULL, 0, VT_ACTION_DOWN, 200.0f, 1200.0f, 0.7f, 22.0f};
+    vt_engine_process_touch(&g_eng, &r0, &out);
+    assert(out.decision == VT_DECISION_PASS);
+
+    /* Simultaneous weaker ghost mirror across vertical center (1080 - 200 = 880, 1200) */
+    vt_touch_event_t m0 = {101000ULL, 1, VT_ACTION_DOWN, 880.0f, 1200.0f, 0.25f, 16.0f};
+    vt_engine_process_touch(&g_eng, &m0, &out);
+    assert(out.decision == VT_DECISION_DROP_GHOST_MIRROR);
+
+    /* Asymmetric real second thumb far away MUST pass */
+    vt_touch_event_t r2 = {102000ULL, 2, VT_ACTION_DOWN, 820.0f, 1700.0f, 0.65f, 22.0f};
+    vt_engine_process_touch(&g_eng, &r2, &out);
+    assert(out.decision == VT_DECISION_PASS);
+    printf("  [unit-v2] Ghost-Mirror disentangler OK\n");
+}
+
+static void test_v2_mezo_and_heat_hysteresis(void) {
+    vt_config_t cfg;
+    vt_config_init_default(&cfg, VT_PROFILE_REPLACEMENT_5PT);
+    vt_engine_init(&g_eng, &cfg);
+
+    /* HeatGuard Hysteresis: engage >= 38.5C, stay engaged at 37.5C, release < 36.5C */
+    vt_heat_hyst_state_t hh;
+    vt_heat_hyst_reset(&hh);
+    assert(!vt_heat_hyst_update(&hh, 37.0f));
+    assert(!vt_heat_hyst_update(&hh, 38.4f));
+    assert(vt_heat_hyst_update(&hh, 38.5f));
+    assert(vt_heat_hyst_update(&hh, 37.5f)); /* Holds latch! No oscillation! */
+    assert(vt_heat_hyst_update(&hh, 36.5f));
+    assert(!vt_heat_hyst_update(&hh, 36.4f));
+
+    /* MeZO O(1) micro-tuner updates beta & tau_ms in place on manual flushes */
+    vt_telemetry_t before, after;
+    vt_engine_get_telemetry(&g_eng, &before);
+    vt_engine_update_thermal(&g_eng, 1000000ULL, 40.5f, 2000.0f, false);
+    vt_engine_notify_manual_discharge(&g_eng, 2000000ULL);
+    vt_engine_notify_manual_discharge(&g_eng, 5000000ULL);
+    vt_engine_get_telemetry(&g_eng, &after);
+    assert(after.mezo_updates == 2ULL);
+    assert(after.flush_recommended == 1u);
+    assert(after.tuned_beta >= 0.004f && after.tuned_beta <= 0.060f);
+    assert(after.tuned_tau_ms >= 8.0f && after.tuned_tau_ms <= 28.0f);
+    printf("  [unit-v2] HeatGuard Hysteresis & MeZO O(1) tuner OK (beta=%.4f->%.4f tau=%.2f->%.2f)\n",
+           before.tuned_beta, after.tuned_beta, before.tuned_tau_ms, after.tuned_tau_ms);
+}
+
 int main(void) {
     test_state_budget();
     test_one_euro_deadband_and_prediction();
@@ -216,6 +298,9 @@ int main(void) {
     test_safety_exclusion_and_rollback();
     test_emergency_chord_and_zero_drain();
     test_afk_guard_pickup_discharge();
-    printf("[PASS] All C11 unit tests passed!\n");
+    test_v2_vsync_extrapolation();
+    test_v2_ghost_mirror_disentangler();
+    test_v2_mezo_and_heat_hysteresis();
+    printf("[PASS] All C11 unit tests (v2.0) passed!\n");
     return 0;
 }

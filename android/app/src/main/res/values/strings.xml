@@ -8,34 +8,40 @@
     <string name="shield_paused">Lá chắn đang tạm nghỉ</string>
     <string name="master_enable">Bật Lá Chắn Cảm Ứng</string>
     <string name="smart_preset_btn">Áp dụng gói đề xuất 1 chạm</string>
-    <string name="ripple_visualizer">Hiệu ứng tia sáng quỹ đạo chạm</string>
+    <string name="ripple_visualizer">Hiệu ứng tia sáng quỹ đạo (VSync)</string>
     <string name="game_list_title">Ứng dụng / Game tự động kích hoạt</string>
+    <string name="btn_add_app">+ Thêm ứng dụng</string>
     <string name="discharge_now">Xả tụ vi mô ngay</string>
     <string name="reset_safety">Khôi phục an toàn (Reset Watchdog)</string>
+    <string name="install_plugin_btn">Cài đặt Guard Plugin (Xả tụ sâu &amp; Phím cứng)</string>
+    <string name="check_ota_btn">Kiểm tra cập nhật (SLH-DSA)</string>
 
-    <string name="tuning_section_filters">Lõi Lọc Cảm Ứng (C11 Zero-Alloc)</string>
+    <string name="tuning_section_filters">Lõi Lọc Cảm Ứng (C11 Zero-Alloc v2.0)</string>
     <string name="switch_one_euro">Lọc rung 1€ Filter &amp; Dự đoán quỹ đạo</string>
+    <string name="switch_vsync_lock">Khóa pha VSync (Choreographer Extrapolation)</string>
+    <string name="switch_ghost_mirror">Khử bóng ma đối xứng (Ghost-Mirror &lt; 0.2µs)</string>
+    <string name="switch_mezo_tune">Tự tối ưu MeZO O(1) (β / τ thích nghi)</string>
+    <string name="switch_heat_hyst" formatted="false">HeatGuard Hysteresis (38.5°C bật / 36.5°C ngắt)</string>
     <string name="switch_lif">Màng xung LIF &amp; Quản trị bộ đệm FIFO</string>
     <string name="switch_palm_wet">Chống mồ hôi, giọt nước &amp; lòng bàn tay</string>
     <string name="switch_discharge_btn">Nút xả tụ 1 chạm nổi (tự mờ sau 3s)</string>
     <string name="switch_afk_guard">Chống AFK giữ sáng màn hình &amp; xả tụ khi cầm lại</string>
+    <string name="btn_reset_mezo">Đặt lại thông số MeZO mặc định</string>
     <string name="btn_multitouch_probe">Chạy bài test đa điểm chạm (Multi-Touch Probe)</string>
 
     <string name="permissions_title">Kiểm tra quyền 1 chạm &amp; Tùy chọn nâng cao</string>
     <string name="perm_overlay">Hiển thị trên ứng dụng khác (Overlay)</string>
-    <string name="perm_accessibility">Dịch vụ Hỗ trợ (Phím cứng khẩn cấp Vol+ / Vol-)</string>
+    <string name="perm_accessibility">Cài đặt Guard Plugin (Safe-Null &amp; Vol+/Vol-)</string>
     <string name="perm_usage">Truy cập dữ liệu sử dụng (Tự bật theo game)</string>
     <string name="perm_battery">Bỏ qua tối ưu pin (Chống kill ngầm AFK)</string>
-    <string name="perm_shizuku">Kết nối Shizuku (UID 2000 — Tùy chọn xả tụ vật lý)</string>
+    <string name="perm_shizuku">Kết nối Shizuku (UID 2000 — Tùy chọn phụ)</string>
 
-    <string name="accessibility_service_label">ViNext Tactile Safety Guard</string>
-    <string name="accessibility_service_description">Lá chắn cảm ứng 0-Root an toàn: chỉ lắng nghe phím cứng Volume Up + Volume Down giữ 1.5s để tắt khẩn cấp toàn bộ bộ lọc, tuyệt đối không đọc nội dung màn hình.</string>
     <string name="tile_discharge_label">Xả tụ cảm ứng</string>
     <string name="probe_title">Kiểm tra số điểm chạm vật lý</string>
     <string name="probe_hint">Đặt lần lượt tối đa 10 ngón tay lên vùng này trong 2 giây để tự động nhận diện màn hình linh kiện (&lt;=5 điểm) hay màn zin (10 điểm).</string>
     <string name="probe_save">Lưu hồ sơ phần cứng</string>
     <string name="notif_channel_name">ViNext Tactile Shield</string>
-    <string name="notif_running_title">ViNext Tactile đang bảo vệ</string>
-    <string name="notif_running_text">Chạy 0-Root · Nhấn giữ Vol+ &amp; Vol- 1.5s để tắt khẩn cấp</string>
+    <string name="notif_running_title">ViNext Tactile v2.0 đang bảo vệ</string>
+    <string name="notif_running_text">Chạy 0-Root · Safe-Null &amp; Đảo cực 33ms sẵn sàng</string>
     <string name="notif_zero_drain" formatted="false">Chế độ ngủ đông 0% CPU (Màn hình tắt)</string>
 </resources>
