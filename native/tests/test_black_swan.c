@@ -182,10 +182,106 @@ static void hidden_edge_case_suite(void) {
     printf("  [EDGE] Hidden edge-case suite (NaN/Inf, bogus IDs, rev-ts, extreme heat, 20m MOBA hold) OK\n");
 }
 
+/* BS-10: Galaxy M51 field bug reproduction — 5-pt 320B FIFO, 34C -> 39.1C ramp
+ * Verifies: pre-heat tightening engages at >=37.0C, HeatGuard auto-flush triggers at >=38.5C
+ * with 18s cooldown (no spamming), ghost storm heavily dropped, real touches blocked <1%. */
+static void disaster_10_galaxy_m51_39c_match(void) {
+    vt_config_t cfg;
+    vt_config_init_default(&cfg, VT_PROFILE_REPLACEMENT_5PT);
+    cfg.max_pointers = 5u;
+    cfg.fifo_capacity_b = 320u;
+
+    vt_engine_t eng;
+    vt_engine_init(&eng, &cfg);
+
+    vt_touch_output_t out;
+    uint64_t t_us = 1000000ULL;
+
+    /* Early game: 34.0C cool — latch off, pre-heat 0 */
+    vt_engine_update_thermal(&eng, t_us, 34.0f, -900.0f, false);
+    float pre_34 = vt_heat_hyst_preheat_tighten(&eng.heat_hyst, 34.0f, 5u);
+    assert(pre_34 == 0.0f);
+    assert(eng.heat_hyst.engaged == 0u);
+
+    /* Mid game: 37.3C — early progressive tightening active BEFORE 38.5C latch */
+    t_us += 2000000ULL;
+    vt_engine_update_thermal(&eng, t_us, 37.3f, -1500.0f, false);
+    float pre_373 = vt_heat_hyst_preheat_tighten(&eng.heat_hyst, 37.3f, 5u);
+    assert(pre_373 > 0.05f);
+    assert(eng.heat_hyst.engaged == 0u);
+
+    /* Late game: Galaxy M51 exact reading — Battery 39.1C, predicted IC ~38.6C */
+    for (int s = 0; s < 6; ++s) {
+        t_us += 1000000ULL;
+        vt_engine_update_thermal(&eng, t_us, 39.1f, -2100.0f, false);
+    }
+    assert(eng.heat_hyst.engaged == 1u);
+
+    int auto_flush_flags = 0;
+    int real_total = 0;
+    int real_blocked = 0;
+    int ghost_dropped = 0;
+    int ghost_total = 0;
+
+    /* 20 simulated seconds of Liên Quân combat: real joystick + 100Hz ghost spike bursts (10ms) */
+    for (int i = 0; i < 400; ++i) {
+        t_us += 50000ULL; /* 50ms -> total 20s spanning >18s cooldown */
+        vt_touch_event_t real_ev = {
+            .timestamp_us = t_us,
+            .pointer_id = 0,
+            .action = (i == 0) ? VT_ACTION_DOWN : VT_ACTION_MOVE,
+            .x = 210.0f + (float)(i % 12) * 4.0f,
+            .y = 1650.0f - (float)(i % 8) * 3.0f,
+            .pressure = 0.65f,
+            .touch_major = 24.0f
+        };
+        vt_engine_process_touch(&eng, &real_ev, &out);
+        real_total++;
+        if (out.decision != VT_DECISION_PASS && out.decision != VT_DECISION_BYPASS_SAFE_ZONE) {
+            real_blocked++;
+        }
+        if (out.flags & VT_OUT_FLAG_FLUSH_RECOMMENDED) {
+            auto_flush_flags++;
+        }
+
+        /* 100Hz ghost spike burst (2 rapid spikes spaced 8ms) on pointers 1..4 */
+        for (int g = 0; g < 2; ++g) {
+            vt_touch_event_t ghost_ev = {
+                .timestamp_us = t_us + 2000ULL + (uint64_t)(g * 8000),
+                .pointer_id = 1 + ((i * 2 + g) % 4),
+                .action = VT_ACTION_DOWN,
+                .x = 890.0f,
+                .y = 540.0f,
+                .pressure = 0.28f,
+                .touch_major = 14.0f
+            };
+            vt_engine_process_touch(&eng, &ghost_ev, &out);
+            ghost_total++;
+            if (out.decision == VT_DECISION_DROP_GHOST_SPIKE ||
+                out.decision == VT_DECISION_DROP_DUPLICATE ||
+                out.decision == VT_DECISION_DROP_GHOST_MIRROR) {
+                ghost_dropped++;
+            }
+        }
+    }
+
+    float real_block_pct = 100.0f * (float)real_blocked / (float)real_total;
+    assert(real_block_pct < 1.0f);
+    assert(auto_flush_flags >= 2); /* initial trigger + second after 18s cooldown */
+    assert(auto_flush_flags <= 3); /* cooldown prevented storm-spamming */
+    if (ghost_dropped < (ghost_total * 85) / 100) {
+        fprintf(stderr, "BS-10 ghost_dropped=%d/%d (%.1f%%)\n", ghost_dropped, ghost_total, 100.0f * (float)ghost_dropped / (float)ghost_total);
+    }
+    assert(ghost_dropped >= (ghost_total * 85) / 100);
+    printf("  [BS-10] Galaxy M51 39.1C (5pt 320B): pre37=%.2f auto_flush=%d ghost_drop=%d/%d real_block=%.2f%%\n",
+           pre_373, auto_flush_flags, ghost_dropped, ghost_total, real_block_pct);
+}
+
 int main(void) {
     disaster_1_storm_and_heat();
     disaster_2_lockup_rescue();
     disaster_3_afk_table_and_pickup();
+    disaster_10_galaxy_m51_39c_match();
     hidden_edge_case_suite();
     printf("[PASS] All Black-Swan & Hidden Edge-Case tests passed!\n");
     return 0;

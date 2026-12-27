@@ -30,6 +30,8 @@ extern "C" {
 #define VT_DEFAULT_MAX_RATE_CPS    15.0f       /* >15 taps/sec debounce limit */
 #define VT_HEAT_HYST_ENGAGE_C      38.5f       /* Engage strict thermal guard */
 #define VT_HEAT_HYST_RELEASE_C     36.5f       /* Release hysteresis floor */
+#define VT_HEAT_PREHEAT_C          37.0f       /* Early progressive tighten on <=5pt panels */
+#define VT_AUTO_FLUSH_COOLDOWN_MS  18000ULL    /* 18 s cooldown for in-game Safe-Null flush */
 
 /* Hardware panel profile classification */
 typedef enum vt_panel_profile {

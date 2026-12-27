@@ -120,14 +120,14 @@ class TactileInstrumentedTest {
         val pubHex = ctx.assets.open("tactile_rules.slhdsa.pub").bufferedReader().use { it.readText() }
         val pk = com.vinext.tactile.core.OtaUpdateManager.parseHexKey(pubHex)!!
         assertEquals("Bundled PQ VNM1 hot-swap must succeed", 0, NativeTactileEngine.hotSwapWasmSafe(vnm1, pk))
-        assertEquals(210, NativeTactileEngine.getWasmTelemetry().activeVersion)
+        assertEquals(211, NativeTactileEngine.getWasmTelemetry().activeVersion)
         val hotMult = NativeTactileEngine.evalWasmFilterSafe(40.0f, 0.5f, 5)
-        assertTrue("Expected adaptive filter multiplier ~1.50, got $hotMult", hotMult in 1.45f..1.55f)
+        assertTrue("Expected adaptive filter multiplier ~1.64, got $hotMult", hotMult in 1.58f..1.72f)
 
-        // Flip 1 bit in SLH-DSA signature -> MUST reject fail-closed & keep v210 active
+        // Flip 1 bit in SLH-DSA signature -> MUST reject fail-closed & keep v211 active
         val bad = vnm1.copyOf()
         bad[bad.size - 12] = (bad[bad.size - 12].toInt() xor 1).toByte()
         assertTrue("Tampered VNM1 must fail closed", NativeTactileEngine.hotSwapWasmSafe(bad, pk) != 0)
-        assertEquals(210, NativeTactileEngine.getWasmTelemetry().activeVersion)
+        assertEquals(211, NativeTactileEngine.getWasmTelemetry().activeVersion)
     }
 }

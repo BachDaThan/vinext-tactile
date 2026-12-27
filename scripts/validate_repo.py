@@ -80,12 +80,12 @@ def check_split_substrate():
 
     cg = core_gradle.read_text(encoding="utf-8")
     pg = plugin_gradle.read_text(encoding="utf-8")
-    if 'versionCode = 4' not in cg or 'versionName = "2.1.0"' not in cg:
-        ERRORS.append("Core build.gradle.kts must declare versionCode = 4 and versionName = \"2.1.0\"")
-    if 'versionCode = 4' not in pg or 'versionName = "2.1.0"' not in pg:
-        ERRORS.append("Plugin build.gradle.kts must declare versionCode = 4 and versionName = \"2.1.0\"")
+    if 'versionCode = 5' not in cg or 'versionName = "2.1.1"' not in cg:
+        ERRORS.append("Core build.gradle.kts must declare versionCode = 5 and versionName = \"2.1.1\"")
+    if 'versionCode = 5' not in pg or 'versionName = "2.1.1"' not in pg:
+        ERRORS.append("Plugin build.gradle.kts must declare versionCode = 5 and versionName = \"2.1.1\"")
 
-    print("  [substrate] Split-Substrate Play Protect invariants verified (Core=0 A11y, Plugin=canRetrieveWindowContent=false, signature IPC, v2.1.0/vc4)")
+    print("  [substrate] Split-Substrate Play Protect invariants verified (Core=0 A11y, Plugin=canRetrieveWindowContent=false, signature IPC, v2.1.1/vc5)")
 
 
 def check_anti_cheat():

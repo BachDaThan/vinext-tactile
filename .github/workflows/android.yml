@@ -290,7 +290,7 @@ jobs:
             --out-pub tactile_rules.slhdsa.pub \
             --pq-tool ./native/bin/pq_sign_tool \
             --seed-hex "$SEED_HEX" \
-            --rules-version 210
+            --rules-version 211
           cp tactile_rules.wasm tactile_rules.wasm.vnm1 tactile_rules.slhdsa.pub android/app/src/main/assets/
           rm -f /tmp/pq_proof.txt /tmp/pq_plugin.pub
 
@@ -300,7 +300,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: latest
-          name: "ViNext Tactile v2.1.0 — Wasm Hot-Swap Release"
+          name: "ViNext Tactile v2.1.1 — Galaxy M51 Hotfix & Wasm Hot-Swap Release"
           target_commitish: ${{ github.sha }}
           files: |
             ViNext-Tactile-Core-release.apk
@@ -317,7 +317,7 @@ jobs:
           prerelease: false
           draft: false
           body: |
-            Bản phát hành chính thức **ViNext Tactile v2.1.0 (`versionCode = 4`)** — Split-Substrate sạch Play Protect + Lõi Ngôn Ngữ Tiếng Việt **ViNext (`.vn` → WebAssembly 1.0 `0-libc`) Hot-Swap**.
+            Bản phát hành chính thức **ViNext Tactile v2.1.1 (`versionCode = 5`)** — Hotfix Galaxy M51 (`RANKED_GAME` foreground detection + early `37.0°C` pre-heat tightening + Auto `Safe-Null 1ms` cooldown `18s` không chớp `33ms` trong trận).
 
             - **`ViNext-Tactile-Core-release.apk`** (`0` `BIND_ACCESSIBILITY_SERVICE`, 4 ABI, căn chỉnh 16 KB, lõi C11 `2496 B` / `~134 ns`, Wasm VM `~203 ns`).
             - **`ViNext-Tactile-GuardPlugin-release.apk`** (`< 300 KB`, `0` native `.so`, `canRetrieveWindowContent="false"`).

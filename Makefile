@@ -52,7 +52,7 @@ wasm-rules: $(BIN_DIR)/pq_sign_tool
 		--sign-vnm1 $(BIN_DIR)/tactile_rules.wasm.vnm1 \
 		--out-pub $(BIN_DIR)/tactile_rules.slhdsa.pub \
 		--pq-tool $(BIN_DIR)/pq_sign_tool \
-		--rules-version 210
+		--rules-version 211
 	python3 scripts/compile_vn_wasm.py --emit-infinite-loop $(BIN_DIR)/evil_loop.wasm
 
 zero-alloc-check:

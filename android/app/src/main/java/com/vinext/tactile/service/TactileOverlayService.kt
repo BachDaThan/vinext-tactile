@@ -26,6 +26,8 @@ import androidx.core.app.NotificationCompat
 import com.vinext.tactile.R
 import com.vinext.tactile.ViNextTactileApp
 import com.vinext.tactile.core.AfkGuardController
+import com.vinext.tactile.core.ContextModeSwitcher
+import com.vinext.tactile.core.ForegroundGameMonitor
 import com.vinext.tactile.core.HardwareProfiler
 import com.vinext.tactile.core.NativeTactileEngine
 import com.vinext.tactile.core.ThermalTelemetry
@@ -43,6 +45,7 @@ class TactileOverlayService : Service() {
     private var afkController: AfkGuardController? = null
     private var screenOn = true
     private var currentAfkActive = false
+    private var activeMode = ContextModeSwitcher.Mode.DAILY_READING
 
     private val autoDimRunnable = Runnable {
         floatingBtn?.animate()?.alpha(0.28f)?.setDuration(300L)?.start()
@@ -50,8 +53,37 @@ class TactileOverlayService : Service() {
 
     private val thermalPollRunnable = object : Runnable {
         override fun run() {
-            val reading = ThermalTelemetry.read(this@TactileOverlayService)
+            val ctx = this@TactileOverlayService
+            val cfg = (application as ViNextTactileApp).config
+            val reading = ThermalTelemetry.read(ctx)
             val nowUs = SystemClock.elapsedRealtimeNanos() / 1000L
+            val fgPkg = if (screenOn) ForegroundGameMonitor.getForegroundPackage(ctx) else null
+            val policy = ContextModeSwitcher.resolve(
+                screenOn = screenOn,
+                foregroundPackage = fgPkg,
+                allowlist = cfg.autoActivatePackages,
+                userFeaturesMask = cfg.featuresMask,
+                context = ctx,
+            )
+            val isRanked = policy.mode == ContextModeSwitcher.Mode.RANKED_GAME
+            if (policy.mode != activeMode) {
+                activeMode = policy.mode
+                val profile = HardwareProfiler.scan(ctx, cfg.detectedMaxPointers)
+                val tightDeadBand = if (isRanked && reading.tempC >= 37.0f) {
+                    profile.recommendedDeadBandPx * 1.25f
+                } else {
+                    profile.recommendedDeadBandPx
+                }
+                NativeTactileEngine.configureSafe(
+                    enabled = cfg.masterEnabled && !policy.zeroCpuHibernate,
+                    featuresMask = policy.featuresMask,
+                    deadBandPx = tightDeadBand,
+                    predictionMs = profile.recommendedPredictionMs,
+                    palmMajorPx = profile.recommendedPalmMajorPx,
+                    maxTapRateCps = 15f,
+                )
+            }
+
             // In SCREEN_OFF zero-drain mode, skip non-charging thermal polling to save battery
             if (screenOn || reading.charging) {
                 NativeTactileEngine.updateThermalSafe(
@@ -60,6 +92,15 @@ class TactileOverlayService : Service() {
                     reading.currentMa,
                     reading.charging,
                 )
+                val snap = NativeTactileEngine.getTelemetrySnapshot()
+                // Early tightening & Auto Safe-Null Flush (18s cooldown, NO 33ms flash in RANKED_GAME!)
+                if (screenOn && cfg.masterEnabled && (snap.heatHystEngaged || reading.tempC >= 38.5f)) {
+                    ZeroShizukuFlushCoordinator.executeAutoSafeNullInGame(
+                        context = ctx,
+                        nowMs = SystemClock.uptimeMillis(),
+                        isRankedGame = isRanked,
+                    )
+                }
             }
             handler.postDelayed(this, if (screenOn) 2500L else 15_000L)
         }

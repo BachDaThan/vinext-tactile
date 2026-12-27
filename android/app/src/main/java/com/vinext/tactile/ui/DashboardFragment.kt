@@ -18,6 +18,7 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import com.vinext.tactile.R
 import com.vinext.tactile.ViNextTactileApp
 import com.vinext.tactile.core.ContextModeSwitcher
+import com.vinext.tactile.core.ForegroundGameMonitor
 import com.vinext.tactile.core.HardwareProfiler
 import com.vinext.tactile.core.NativeTactileEngine
 import com.vinext.tactile.core.OtaUpdateChecker
@@ -263,7 +264,7 @@ class DashboardFragment : Fragment() {
             snap.watchdogOpen -> "Watchdog 200ms đang mở (Fail-Open)"
             !cfg.masterEnabled -> getString(R.string.shield_paused)
             snap.afkActive -> "Chống AFK đang giữ sáng màn hình"
-            snap.flushRecommended -> "HeatGuard ≥38.5°C — Đề xuất xả tụ"
+            snap.flushRecommended -> "HeatGuard ≥38.5°C — Auto Safe-Null 1ms (không chớp)"
             else -> getString(R.string.shield_active)
         }
 
@@ -286,11 +287,13 @@ class DashboardFragment : Fragment() {
             hystLabel,
         )
 
+        val liveFgPkg = if (!snap.zeroDrain) ForegroundGameMonitor.getForegroundPackage(ctx) else null
         val modePolicy = ContextModeSwitcher.resolve(
             screenOn = !snap.zeroDrain,
-            foregroundPackage = null,
+            foregroundPackage = liveFgPkg,
             allowlist = cfg.autoActivatePackages,
             userFeaturesMask = cfg.featuresMask,
+            context = ctx,
         )
         tvContextMode.text = "Ngữ cảnh: ${modePolicy.mode.labelVi}"
         val wt = NativeTactileEngine.getWasmTelemetry()
