@@ -1,7 +1,7 @@
 package com.vinext.tactile.core
 
 /**
- * Single unified JNI gateway into libvinext_tactile.so (C11 zero-allocation engine).
+ * Single unified JNI gateway into libvinext_tactile.so (C11 zero-allocation engine v2.0).
  * Safely degrades to no-op telemetry under JVM Robolectric tests where the .so isn't loaded.
  */
 object NativeTactileEngine {
@@ -16,7 +16,11 @@ object NativeTactileEngine {
     const val FEAT_DBSCAN = 1 shl 4
     const val FEAT_PALM_WET = 1 shl 5
     const val FEAT_AFK_GUARD = 1 shl 6
-    const val FEAT_ALL = 0x7F
+    const val FEAT_VSYNC_LOCK = 1 shl 7
+    const val FEAT_GHOST_MIRROR = 1 shl 8
+    const val FEAT_MEZO_TUNE = 1 shl 9
+    const val FEAT_HEAT_HYST = 1 shl 10
+    const val FEAT_ALL = 0x7FF
 
     const val DECISION_PASS = 0
     const val DECISION_DROP_DUPLICATE = 1
@@ -26,6 +30,7 @@ object NativeTactileEngine {
     const val DECISION_BYPASS_FAIL_OPEN = 5
     const val DECISION_BYPASS_DISABLED = 6
     const val DECISION_INVALID_INPUT = 7
+    const val DECISION_DROP_GHOST_MIRROR = 8
 
     const val OUT_FLAG_WATCHDOG_TRIPPED = 1 shl 0
     const val OUT_FLAG_ROLLBACK_APPLIED = 1 shl 1
@@ -33,6 +38,8 @@ object NativeTactileEngine {
     const val OUT_FLAG_THERMAL_THROTTLE = 1 shl 3
     const val OUT_FLAG_DISCHARGE_REQUEST = 1 shl 4
     const val OUT_FLAG_ZERO_DRAIN = 1 shl 5
+    const val OUT_FLAG_HEAT_HYST_ENGAGED = 1 shl 6
+    const val OUT_FLAG_FLUSH_RECOMMENDED = 1 shl 7
 
     @Volatile
     var isNativeLoaded: Boolean = false
@@ -53,22 +60,29 @@ object NativeTactileEngine {
         val droppedDuplicates: Long = 0L,
         val droppedGhosts: Long = 0L,
         val droppedPalms: Long = 0L,
+        val droppedMirrors: Long = 0L,
         val watchdogTrips: Long = 0L,
         val rollbacks: Long = 0L,
         val dischargeTriggers: Long = 0L,
+        val mezoUpdates: Long = 0L,
         val batteryTempC: Float = 30f,
         val icTempC: Float = 30f,
         val bufferPressure: Float = 0f,
         val thermalTighten: Float = 0f,
+        val tunedBeta: Float = 0.012f,
+        val tunedTauMs: Float = 15f,
         val afkActive: Boolean = false,
         val emergencyBypass: Boolean = false,
         val watchdogOpen: Boolean = false,
         val zeroDrain: Boolean = false,
-        val stateSizeBytes: Int = 2064,
+        val heatHystEngaged: Boolean = false,
+        val flushRecommended: Boolean = false,
+        val abiVersion: Int = 2,
+        val stateSizeBytes: Int = 2496,
     )
 
     private val reusableOutBuf = FloatArray(8)
-    private val reusableTelBuf = FloatArray(14)
+    private val reusableTelBuf = FloatArray(19)
 
     fun initSafe(
         profile: Int,
@@ -105,6 +119,7 @@ object NativeTactileEngine {
         pressure: Float,
         touchMajor: Float,
         outBuf: FloatArray = reusableOutBuf,
+        nextVsyncUs: Long = 0L,
     ): Int {
         if (!isNativeLoaded) {
             outBuf[0] = DECISION_PASS.toFloat()
@@ -117,7 +132,19 @@ object NativeTactileEngine {
             outBuf[7] = 30f
             return DECISION_PASS
         }
-        return nativeProcessTouch(timestampUs, pointerId, action, x, y, pressure, touchMajor, outBuf)
+        return nativeProcessTouchVsync(
+            timestampUs, nextVsyncUs, pointerId, action, x, y, pressure, touchMajor, outBuf,
+        )
+    }
+
+    fun notifyManualDischargeSafe(nowUs: Long) {
+        if (!isNativeLoaded) return
+        nativeNotifyManualDischarge(nowUs)
+    }
+
+    fun resetMezoSafe() {
+        if (!isNativeLoaded) return
+        nativeResetMezo()
     }
 
     fun updateThermalSafe(nowUs: Long, batteryTempC: Float, currentMa: Float, charging: Boolean) {
@@ -160,6 +187,11 @@ object NativeTactileEngine {
         return nativeGetStateSizeBytes()
     }
 
+    fun verifyVnvcCertSafe(payload: ByteArray, certBytes: ByteArray, pkBytes: ByteArray): Boolean {
+        if (!isNativeLoaded) return false
+        return nativeVerifyVnvcCert(payload, certBytes, pkBytes)
+    }
+
     @Synchronized
     fun getTelemetrySnapshot(): TelemetrySnapshot {
         if (!isNativeLoaded) return TelemetrySnapshot(stateSizeBytes = 0)
@@ -171,17 +203,24 @@ object NativeTactileEngine {
             droppedDuplicates = reusableTelBuf[2].toLong(),
             droppedGhosts = reusableTelBuf[3].toLong(),
             droppedPalms = reusableTelBuf[4].toLong(),
+            droppedMirrors = reusableTelBuf[14].toLong(),
             watchdogTrips = reusableTelBuf[5].toLong(),
             rollbacks = reusableTelBuf[6].toLong(),
             dischargeTriggers = reusableTelBuf[7].toLong(),
+            mezoUpdates = reusableTelBuf[15].toLong(),
             batteryTempC = reusableTelBuf[8],
             icTempC = reusableTelBuf[9],
             bufferPressure = reusableTelBuf[10],
             thermalTighten = reusableTelBuf[11],
+            tunedBeta = reusableTelBuf[16],
+            tunedTauMs = reusableTelBuf[17],
             afkActive = reusableTelBuf[12] >= 0.5f,
             emergencyBypass = (statusBits and 1) != 0,
             watchdogOpen = (statusBits and 2) != 0,
             zeroDrain = (statusBits and 4) != 0,
+            heatHystEngaged = (statusBits and 8) != 0,
+            flushRecommended = (statusBits and 16) != 0,
+            abiVersion = reusableTelBuf[18].toInt(),
             stateSizeBytes = nativeGetStateSizeBytes(),
         )
     }
@@ -206,8 +245,9 @@ object NativeTactileEngine {
         maxTapRateCps: Float,
     )
 
-    private external fun nativeProcessTouch(
+    private external fun nativeProcessTouchVsync(
         timestampUs: Long,
+        nextVsyncUs: Long,
         pointerId: Int,
         action: Int,
         x: Float,
@@ -216,6 +256,9 @@ object NativeTactileEngine {
         touchMajor: Float,
         outBuf: FloatArray,
     ): Int
+
+    private external fun nativeNotifyManualDischarge(nowUs: Long)
+    private external fun nativeResetMezo()
 
     private external fun nativeUpdateThermal(
         nowUs: Long,
@@ -241,5 +284,12 @@ object NativeTactileEngine {
     private external fun nativeResetSafety()
     private external fun nativeForceRollback(): Boolean
     private external fun nativeGetStateSizeBytes(): Int
+
+    private external fun nativeVerifyVnvcCert(
+        payload: ByteArray,
+        certBytes: ByteArray,
+        pkBytes: ByteArray,
+    ): Boolean
+
     private external fun nativeGetTelemetry(outTelemetry: FloatArray)
 }

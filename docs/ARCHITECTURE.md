@@ -1,50 +1,38 @@
-# Kiến Trúc Hệ Thống — ViNext Tactile (Prime Timeline)
+# Kiến trúc hệ thống ViNext Tactile v2.0.0 (`ABI 2`)
 
-Tài liệu này mô tả thiết kế dung hợp của `ViNext Tactile` sau khi sáp nhập 4 hướng thiết kế song song (`Worldline 1–4`) và phản biện giữa 4 phe phái (`Ascetics`, `Expansionists`, `Wardens`, `Synthesists`).
+## 1. Split-Substrate (Play Protect Clean)
 
-## 1. Bảng Đối Chiếu Thuật Toán Theo Module
-
-| Module | Phương án A (Tối giản) | Phương án B (Mở rộng) | Phương án C (Phòng thủ) | Lựa chọn Prime Timeline |
-|---|---|---|---|---|
-| **Khử rung & Dự đoán** | EMA cố định (rất nhẹ nhưng trễ pha khi vẩy chiêu) | Kalman 2D mở rộng (mượt nhưng tốn ma trận & `sqrt/div`) | Dead-band tĩnh cứng (dễ gãy khi kéo chậm) | **1€ Filter + Dead-Band thích ứng + Extrapolation tuyến tính có chặn biên** (kết hợp Jetpack `MotionEventPredictor`) |
-| **Quản trị bão chạm & FIFO** | Cooldown ms cố định (chặn nhầm combo nhanh) | Queue FIFO động (dùng `malloc`, vi phạm zero-alloc) | Hard cap 10 tap/s (lag game FPS/MOBA) | **LIF Time-Surface (`tau = 15ms`) + Ring Buffer tĩnh `32` phần tử + ngưỡng bảo toàn `UP/CANCEL`** |
-| **Dự báo nhiệt IC màn hình** | Ngưỡng pin tĩnh `>= 40°C` (phản ứng trễ) | Mô hình 3D FEM (quá nặng cho CPU điện thoại) | Bỏ qua nhiệt độ khi sạc | **PINO 1D Heat PDE `16` nút (CFL `r = 0.42`) có Joule heating từ `CURRENT_NOW`** |
-| **Vùng nhiễu điểm chạm ảo** | Bỏ qua vùng mép cố định (chặn nhầm nút kỹ năng) | K-Means/CNN nổi (tốn RAM & cần tập huấn luyện) | Blacklist vĩnh viễn (không hồi phục khi lau khô màn) | **DBSCAN tĩnh lưới `8×8` có suy giảm theo thời gian + 1.58-bit ternary gain** |
-| **Xả tụ màn hình** | Khóa màn hình hệ thống (rớt mạng game, hiện màn khóa) | Yêu cầu Root trực tiếp (vi phạm Anti-Cheat/UX) | Không hỗ trợ xả tụ | **Nút nổi 1 chạm + State Rollback mềm + Tùy chọn Shizuku UID 2000 Binder (không khóa máy)** |
-
-## 2. Ngân Sách Bộ Nhớ Tĩnh (`<= 8 KB` L1 Cache)
-
-Cấu trúc `vt_engine_t` được kiểm tra cứng bằng `_Static_assert(sizeof(vt_engine_t) <= 8192)`:
-
-- Kích thước đo thực tế trên `x86_64` (`gcc -std=c11 -O3`): **`2,064 bytes`** (~25.2% ngân sách).
-- `0` lời gọi `malloc`, `calloc`, `realloc`, `free`, `aligned_alloc`, `mmap`.
-- Biên dịch C++ JNI với `-fno-exceptions -fno-rtti -DANDROID_STL=none` và căn chỉnh trang nhớ **`16 KB`** (`-Wl,-z,max-page-size=16384`).
-
-## 3. Luồng Dữ Liệu
-
-```text
-MotionEvent / Sensor / BatteryManager
-        │
-        ▼
-NativeTactileEngine.kt  (tái sử dụng FloatArray[8] — 0 GC trên đường nóng)
-        │  JNI single gate (jni_bridge.cpp)
-        ▼
-vt_engine_process_touch()  [C11 · 2,064 B · ~108 ns/event]
-   ├─ 0. SCREEN_OFF Zero-Drain early return
-   ├─ 1. Emergency Chord Bypass (VolUp + VolDown 1.5s)
-   ├─ 2. NaN / Inf / Bogus Action sanitization
-   ├─ 3. Inviolable Escape Zone (Status Bar & Nav Bar)
-   ├─ 4. PINO 1D Heat PDE tick
-   ├─ 5. Watchdog 200ms Fail-Open check
-   ├─ 6. Palm / Wet / Raindrop rejection (bảo toàn UP/CANCEL)
-   ├─ 7. LIF Time-Surface + FIFO Governor + DBSCAN hotspot check
-   ├─ 8. Snapshot Rollback tự động khi bão lỗi >= 12 gói liên tiếp
-   └─ 9. 1€ Adaptive Filter + Zero-Lag Velocity Extrapolation
+```
+┌─────────────────────────────────────────┐        SUBSTRATE_BRIDGE        ┌──────────────────────────────────┐
+│  ViNext Tactile Core (com.vinext.tactile)│  (protectionLevel="signature") │ Guard Plugin (.plugin, < 300 KB) │
+│  • 0 BIND_ACCESSIBILITY_SERVICE         │◄────── EMERGENCY_CHORD ────────│ • TactileAccessibilityService    │
+│  • UI Material 3 + App Picker fold()    │                                │ • canRetrieveWindowContent=false │
+│  • libvinext_tactile.so (2496 B / 147ns)│─────── SAFE_NULL_FLUSH ───────►│ • dispatchGesture(w-1, h/2, 1ms) │
+│  • 33ms OLED Polarity Inversion Overlay │                                │ • Vol+ & Vol- 1.5s chord filter  │
+│  • SLH-DSA-SHAKE-128f VNVC OTA Verifier │                                │ • 0 native .so libraries         │
+└─────────────────────────────────────────┘                                └──────────────────────────────────┘
 ```
 
-## 4. Hợp Nhất 4 Phe Phái (Red Queen Distillation)
+Cả hai APK được ký bằng **cùng một khóa PKCS12 JDK 17** trong CI (`KEY_PASSWORD == KEYSTORE_PASSWORD`) và kiểm tra đối chiếu SHA-256 certificate trước khi publish lên GitHub Releases.
 
-- **The Ascetics (Tối giản):** Ép lõi C11 xuống `2,064 B`, loại bỏ hoàn toàn STL và cấp phát động.
-- **The Expansionists (Bành trướng):** Bổ sung PINO 1D PDE, DBSCAN `8×8`, lượng tử 1.58-bit và dự đoán vận tốc.
-- **The Wardens (Pháo đài):** Áp đặt Watchdog `200ms`, bảo toàn `UP/CANCEL`, kiểm chứng PKCS12 JDK 17 (`verify_keystore.java`), và bộ test đối kháng NaN/Inf/reversed-timestamp.
-- **The Synthesists (Cộng sinh):** Hợp nhất thành giao diện Material 3 DayNight 2 tab rõ ràng, cấu hình tự động theo phần cứng thực.
+## 2. Lõi C11 Chrono-Phase v2.0 (Single-Gate FFI)
+
+| Module | File | Vai trò |
+|---|---|---|
+| Single-Gate Engine | `vt_engine.c` | Cổng duy nhất `vt_engine_process_touch_vsync`, `VT_ENGINE_MAGIC = VTA2`, `sizeof = 2496 B` |
+| 1€ Filter + VSync | `vt_one_euro.c` | Chặn rung trong dead-band, dự đoán vận tốc kẹp cứng tới mốc `next_vsync_us` của `Choreographer` |
+| Ghost-Mirror Disentangler | `vt_ghost_mirror.c` | Phát hiện và loại bóng ma đối xứng ngang/dọc do nhiễu đường quét RX/TX màn linh kiện |
+| MeZO O(1) Micro-Tuner | `vt_mezo.c` | Tự tinh chỉnh `beta` và `tau_ms` tại chỗ khi người dùng chủ động bấm xả tụ |
+| LIF Time-Surface | `vt_lif_fifo.c` | Bộ đệm màng xung động học `tau_ms` (mặc định `15.0ms`, điều chỉnh bởi MeZO) |
+| PINO 1D Heat PDE | `vt_pino_thermal.c` | Ước lượng nhiệt IC cảm ứng từ nhiệt độ pin + dòng sạc/xả |
+| HeatGuard Hysteresis | `vt_heat_hyst.c` | Khóa trễ nhiệt `38.5°C` bật / `36.5°C` nhả, triệt dao động bật/tắt liên tục |
+| DBSCAN + 1.58-bit Policy | `vt_dbscan_policy.c` | Phát hiện điểm nóng ghost-touch theo không gian và tự siết ngưỡng |
+| Safety & Watchdog | `vt_safety.c` | Watchdog 200ms Fail-Open, vùng bất khả xâm phạm nav/status bar, Vol+/Vol- 1.5s |
+| AFK Guard | `vt_afk_guard.c` | IMU + Proximity phát hiện đặt máy nằm yên và kích hoạt xả tụ sau 150ms khi nhấc lên |
+| Post-Quantum Verifier | `vt_pq_verify.c` | FIPS 202 (`SHA3-256`, `SHAKE256`) + FIPS 205 `SLH-DSA-SHAKE-128f` CT + `VNVC 48B`, **0 `malloc`**, **0 `div`/`idiv`** |
+
+## 3. Xả tụ sinh học 3 tầng Zero-Shizuku (`ZeroShizukuFlushCoordinator.kt`)
+
+1. **Safe-Null Kernel InputDispatcher Flush**: gửi broadcast khóa chữ ký sang Guard Plugin → bắn `dispatchGesture()` `0px / 1ms` tại `(width - 1, height / 2)`.
+2. **33ms OLED Polarity Inversion**: `PolarityInversionOverlay` chớp khung `#000000` (`16ms`) rồi `#FFFFFF` (`17ms`).
+3. **Rollback + MeZO + HeatGuard**: xả trạng thái lõi C11, cập nhật tham số `MeZO`, và kiểm tra ngưỡng trễ `38.5°C/36.5°C`.

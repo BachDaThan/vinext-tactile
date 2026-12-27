@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Signature-level IPC bridge shared exclusively with ViNext Tactile Core -->
+    <permission
+        android:name="com.vinext.tactile.permission.SUBSTRATE_BRIDGE"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="com.vinext.tactile.permission.SUBSTRATE_BRIDGE" />
+
+    <queries>
+        <package android:name="com.vinext.tactile" />
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:label="@string/plugin_app_name"
+        android:supportsRtl="true">
+
+        <activity
+            android:name=".PluginStatusActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Minimal AccessibilityService: zero window content reading, performs 1ms geometric blind-spot
+             Safe-Null InputDispatcher flush + listens to Volume Up + Volume Down (1.5s) emergency chord. -->
+        <service
+            android:name=".TactileAccessibilityService"
+            android:exported="true"
+            android:label="@string/plugin_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <!-- Signature-protected receiver accepting flush commands exclusively from Core APK -->
+        <receiver
+            android:name=".SubstrateBridgeReceiver"
+            android:exported="true"
+            android:permission="com.vinext.tactile.permission.SUBSTRATE_BRIDGE">
+            <intent-filter>
+                <action android:name="com.vinext.tactile.action.SAFE_NULL_FLUSH" />
+            </intent-filter>
+        </receiver>
+
+    </application>
+</manifest>

@@ -11,17 +11,17 @@ permissions:
 
 jobs:
   tier1-native-digital-twin:
-    name: "Tier 1: C11 Core & Digital Twin"
+    name: "Tier 1: C11 Core v2.0, Digital Twin & PQ SLH-DSA"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Compile, Zero-Alloc Check, Digital Twin & Black-Swan Suite
+      - name: Compile, Zero-Alloc Check, Digital Twin, Black-Swan & PQ OTA Suite
         run: make test
-      - name: Repository Structural Validation
+      - name: Repository Structural Validation (Split-Substrate v2.0)
         run: python3 scripts/validate_repo.py
 
   tier2-robolectric:
-    name: "Tier 2: Robolectric Multi-SDK Unit Tests"
+    name: "Tier 2: Robolectric Multi-SDK Unit Tests (Core + Plugin)"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -50,11 +50,11 @@ jobs:
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
-      - name: Run Robolectric unit tests (API 26, 30, 34, 35)
+      - name: Run Robolectric unit tests (API 26, 30, 34, 35) & compile Plugin
         shell: bash
         run: |
           set -o pipefail
-          gradle -p android :app:testDebugUnitTest --no-daemon --stacktrace 2>&1 | tee /tmp/tier2.log
+          gradle -p android :app:testDebugUnitTest :plugin:assembleDebug --no-daemon --stacktrace 2>&1 | tee /tmp/tier2.log
       - name: Annotate Tier 2 failure summary
         if: failure()
         shell: bash
@@ -113,7 +113,7 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
             bash -eo pipefail -c 'gradle -p android :app:connectedDebugAndroidTest --no-daemon --stacktrace 2>&1 | tee /tmp/tier3.log'
-            bash -eo pipefail -c 'gradle -p android :app:installDebug --no-daemon --stacktrace 2>&1 | tee -a /tmp/tier3.log'
+            bash -eo pipefail -c 'gradle -p android :app:installDebug :plugin:installDebug --no-daemon --stacktrace 2>&1 | tee -a /tmp/tier3.log'
             bash -eo pipefail -c 'bash scripts/uinput_touch_injector.sh 2>&1 | tee -a /tmp/tier3.log'
       - name: Annotate Tier 3 failure summary
         if: failure()
@@ -126,7 +126,7 @@ jobs:
           fi
 
   release-apk:
-    name: "Sign PKCS12 Release APK & Publish GitHub Release"
+    name: "Sign PKCS12 Core + GuardPlugin APKs, PQ VNVC & Publish Release"
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: [tier1-native-digital-twin, tier2-robolectric, tier3-kvm-emulator]
@@ -181,12 +181,10 @@ jobs:
             if [ -z "$EXISTING_KEY_PASSWORD" ]; then
               EXISTING_KEY_PASSWORD="$EXISTING_KEYSTORE_PASSWORD"
             fi
-            echo "Found existing signing secrets — verifying PKCS12 keystore..."
             rm -f "$KEYSTORE_PATH"
             if printf '%s' "$EXISTING_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH" 2>/dev/null \
                && keytool -list -keystore "$KEYSTORE_PATH" -storetype PKCS12 -storepass "$EXISTING_KEYSTORE_PASSWORD" -alias "$EXISTING_KEY_ALIAS" >/dev/null 2>&1 \
                && java "$VERIFY_JAVA" "$KEYSTORE_PATH" "$EXISTING_KEYSTORE_PASSWORD" "$EXISTING_KEY_ALIAS" "$EXISTING_KEY_PASSWORD"; then
-              echo "Existing PKCS12 keystore is VALID — reusing signature permanently."
               KEYSTORE_BASE64="$EXISTING_KEYSTORE_BASE64"
               KEYSTORE_PASSWORD="$EXISTING_KEYSTORE_PASSWORD"
               KEY_ALIAS="$EXISTING_KEY_ALIAS"
@@ -195,11 +193,7 @@ jobs:
               if [ "$HAD_KEY_PASSWORD" = "false" ] && [ -n "${GH_TOKEN:-}" ]; then
                 printf '%s' "$KEY_PASSWORD" | gh secret set KEY_PASSWORD --repo "$GH_REPO"
               fi
-            else
-              echo "::warning::Existing signing keystore failed verification (e.g., PKCS12 password mismatch). Regenerating fresh PKCS12 keystore..."
             fi
-          else
-            echo "No existing signing secrets found — generating fresh PKCS12 keystore..."
           fi
 
           if [ "$NEED_GENERATE" = "true" ]; then
@@ -209,32 +203,20 @@ jobs:
             # CRITICAL for JDK 17 PKCS12: KEY_PASSWORD MUST match KEYSTORE_PASSWORD identically.
             KEY_PASSWORD="${KEYSTORE_PASSWORD}"
 
-            keytool -genkeypair \
-              -v \
-              -keystore "$KEYSTORE_PATH" \
-              -storetype PKCS12 \
-              -storepass "$KEYSTORE_PASSWORD" \
-              -keypass "$KEY_PASSWORD" \
-              -alias "$KEY_ALIAS" \
-              -keyalg RSA \
-              -keysize 2048 \
-              -sigalg SHA256withRSA \
-              -validity 10000 \
+            keytool -genkeypair -v -keystore "$KEYSTORE_PATH" -storetype PKCS12 \
+              -storepass "$KEYSTORE_PASSWORD" -keypass "$KEY_PASSWORD" -alias "$KEY_ALIAS" \
+              -keyalg RSA -keysize 2048 -sigalg SHA256withRSA -validity 10000 \
               -dname "CN=ViNext Tactile, OU=Mobile, O=ViNext, L=Ho Chi Minh City, C=VN"
 
             keytool -list -keystore "$KEYSTORE_PATH" -storetype PKCS12 -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS"
             java "$VERIFY_JAVA" "$KEYSTORE_PATH" "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD"
 
             KEYSTORE_BASE64="$(base64 -w 0 "$KEYSTORE_PATH")"
-
             if [ -n "${GH_TOKEN:-}" ]; then
               printf '%s' "$KEYSTORE_BASE64"   | gh secret set KEYSTORE_BASE64   --repo "$GH_REPO"
               printf '%s' "$KEYSTORE_PASSWORD" | gh secret set KEYSTORE_PASSWORD --repo "$GH_REPO"
               printf '%s' "$KEY_ALIAS"         | gh secret set KEY_ALIAS         --repo "$GH_REPO"
               printf '%s' "$KEY_PASSWORD"      | gh secret set KEY_PASSWORD      --repo "$GH_REPO"
-              echo "Saved all 4 PKCS12 secrets to GitHub Repository Secrets!"
-            else
-              echo "::warning::GH_PAT not configured — cannot persist generated keystore to GitHub Secrets."
             fi
           fi
 
@@ -248,51 +230,86 @@ jobs:
             echo "KEY_PASSWORD=$KEY_PASSWORD"
           } >> "$GITHUB_ENV"
 
-      - name: Build signed Release APK (4 ABIs + 16 KB page alignment)
+      - name: Build signed Core & GuardPlugin Release APKs (shared PKCS12 key)
         run: |
-          gradle -p android assembleRelease --no-daemon
-          APK_PATH="android/app/build/outputs/apk/release/app-release.apk"
-          test -f "$APK_PATH" || { echo "::error::Missing $APK_PATH"; ls -laR android/app/build/outputs/apk/ || true; exit 1; }
-          cp "$APK_PATH" ViNext-Tactile-release.apk
-          unzip -l ViNext-Tactile-release.apk | grep -E "\.so$"
+          set -euo pipefail
+          gradle -p android :app:assembleRelease :plugin:assembleRelease --no-daemon
+
+          CORE_APK="android/app/build/outputs/apk/release/app-release.apk"
+          PLUGIN_APK="android/plugin/build/outputs/apk/release/plugin-release.apk"
+          test -f "$CORE_APK" || { echo "::error::Missing $CORE_APK"; exit 1; }
+          test -f "$PLUGIN_APK" || { echo "::error::Missing $PLUGIN_APK"; exit 1; }
+
+          cp "$CORE_APK" ViNext-Tactile-Core-release.apk
+          cp "$PLUGIN_APK" ViNext-Tactile-GuardPlugin-release.apk
+
+          # Verify 4 ABIs in Core APK
           for abi in arm64-v8a armeabi-v7a x86_64 x86; do
-            unzip -l ViNext-Tactile-release.apk | grep -q "lib/${abi}/libvinext_tactile.so" \
-              || { echo "::error::Missing lib/${abi}/libvinext_tactile.so"; exit 1; }
+            unzip -l ViNext-Tactile-Core-release.apk | grep -q "lib/${abi}/libvinext_tactile.so" \
+              || { echo "::error::Missing lib/${abi}/libvinext_tactile.so in Core APK"; exit 1; }
           done
 
-      - name: Verify APK signature
+          # Verify Guard Plugin stays lightweight (< 300 KB) with ZERO native .so
+          PLUGIN_SIZE="$(stat -c%s ViNext-Tactile-GuardPlugin-release.apk)"
+          echo "Guard Plugin APK size: ${PLUGIN_SIZE} bytes"
+          test "$PLUGIN_SIZE" -lt 307200 || { echo "::error::Guard Plugin exceeded 300 KB limit (${PLUGIN_SIZE} bytes)"; exit 1; }
+          if unzip -l ViNext-Tactile-GuardPlugin-release.apk | grep -qE "\.so$"; then
+            echo "::error::Guard Plugin must contain zero native .so libraries"
+            exit 1
+          fi
+
+      - name: Verify matching SHA-256 signing certificate between Core & GuardPlugin
         run: |
+          set -euo pipefail
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           APKSIGNER="$(find "$SDK_ROOT/build-tools" -maxdepth 2 -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)"
           if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --verbose --print-certs ViNext-Tactile-release.apk
-          else
-            unzip -l ViNext-Tactile-release.apk | grep -E "META-INF/.*\.(RSA|DSA|EC|SF)"
+            CORE_SHA="$("$APKSIGNER" verify --print-certs ViNext-Tactile-Core-release.apk | grep 'SHA-256 digest:' | head -n1 | awk '{print $NF}')"
+            PLUG_SHA="$("$APKSIGNER" verify --print-certs ViNext-Tactile-GuardPlugin-release.apk | grep 'SHA-256 digest:' | head -n1 | awk '{print $NF}')"
+            echo "Core cert SHA-256:   $CORE_SHA"
+            echo "Plugin cert SHA-256: $PLUG_SHA"
+            test -n "$CORE_SHA" && test "$CORE_SHA" = "$PLUG_SHA" \
+              || { echo "::error::Signing certificate mismatch between Core and GuardPlugin!"; exit 1; }
           fi
 
-      - name: Remove previous latest APK asset if present
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Generate & Verify Post-Quantum SLH-DSA-SHAKE-128f VNVC Certificates
         run: |
-          gh release delete-asset latest ViNext-Tactile-release.apk --yes --repo "${{ github.repository }}" 2>/dev/null || true
+          set -euo pipefail
+          make pq-tool
+          SEED_HEX="$(openssl rand -hex 48)"
+          echo "::add-mask::$SEED_HEX"
+          echo "ViNext-Tactile v2.0.0 commit=${{ github.sha }}" > /tmp/pq_proof.txt
+          ./native/bin/pq_sign_tool sign "$SEED_HEX" ViNext-Tactile-Core-release.apk /tmp/pq_proof.txt ViNext-Tactile-Core-release.apk.vnvc ViNext-Tactile-v2.0.slhdsa.pub
+          ./native/bin/pq_sign_tool sign "$SEED_HEX" ViNext-Tactile-GuardPlugin-release.apk /tmp/pq_proof.txt ViNext-Tactile-GuardPlugin-release.apk.vnvc /tmp/pq_plugin.pub
+          PK_HEX="$(tr -d '[:space:]' < ViNext-Tactile-v2.0.slhdsa.pub)"
+          ./native/bin/pq_sign_tool verify "$PK_HEX" ViNext-Tactile-Core-release.apk ViNext-Tactile-Core-release.apk.vnvc
+          ./native/bin/pq_sign_tool verify "$PK_HEX" ViNext-Tactile-GuardPlugin-release.apk ViNext-Tactile-GuardPlugin-release.apk.vnvc
+          rm -f /tmp/pq_proof.txt /tmp/pq_plugin.pub
 
-      - name: Publish ViNext-Tactile-release.apk to GitHub Releases (tag latest)
+      - name: Publish Core + GuardPlugin APKs & VNVC Certs to GitHub Releases (tag latest)
         uses: softprops/action-gh-release@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: latest
-          name: "ViNext Tactile — Latest Release APK"
+          name: "ViNext Tactile v2.0.0 — Split-Substrate Release"
           target_commitish: ${{ github.sha }}
-          files: ViNext-Tactile-release.apk
+          files: |
+            ViNext-Tactile-Core-release.apk
+            ViNext-Tactile-GuardPlugin-release.apk
+            ViNext-Tactile-Core-release.apk.vnvc
+            ViNext-Tactile-GuardPlugin-release.apk.vnvc
+            ViNext-Tactile-v2.0.slhdsa.pub
           overwrite_files: true
           fail_on_unmatched_files: true
           make_latest: "true"
           prerelease: false
           draft: false
           body: |
-            Bản APK chính thức **ViNext Tactile** (0-Root, Anti-Cheat Safe, 4 ABI, căn chỉnh trang nhớ 16 KB, tối ưu R8).
+            Bản phát hành chính thức **ViNext Tactile v2.0.0 (`versionCode = 3`)** — Kiến trúc Split-Substrate sạch Play Protect.
 
-            - **Tải trực tiếp về điện thoại:** `ViNext-Tactile-release.apk` (không nén zip).
+            - **`ViNext-Tactile-Core-release.apk`** (không chứa `BIND_ACCESSIBILITY_SERVICE`, 4 ABI, căn chỉnh 16 KB, lõi C11 `2496 B` / `~147 ns`).
+            - **`ViNext-Tactile-GuardPlugin-release.apk`** (`< 300 KB`, 0 native `.so`, `canRetrieveWindowContent="false"`, xả tụ Safe-Null 1ms & phím cứng Vol+/Vol- 1.5s).
+            - **Chứng thư hậu lượng tử (PQ OTA):** `.vnvc` (header `VNVC` 48B + `SLH-DSA-SHAKE-128f` FIPS 205 constant-time) + khóa công khai `.pub`.
+            - **Chữ ký APK:** Cùng 1 khóa PKCS12 JDK 17 (`SUBSTRATE_BRIDGE` signature IPC).
             - **Commit:** `${{ github.sha }}`
-            - **Chữ ký:** PKCS12 JDK 17 (`KEY_PASSWORD == KEYSTORE_PASSWORD`), tự động lưu trong GitHub Secrets để cài đè vĩnh viễn.

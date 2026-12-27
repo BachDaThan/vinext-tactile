@@ -3,6 +3,7 @@ build/
 android/.gradle/
 android/build/
 android/app/build/
+android/plugin/build/
 android/app/.cxx/
 android/local.properties
 *.apk

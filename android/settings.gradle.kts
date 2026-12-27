@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "vinext-tactile-android"
-include(":app")
+include(":app", ":plugin")

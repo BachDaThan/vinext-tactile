@@ -87,6 +87,38 @@
                     android:textColor="@color/vt_on_surface" />
 
                 <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switch_vsync_lock"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/switch_vsync_lock"
+                    android:textColor="@color/vt_on_surface" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switch_ghost_mirror"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/switch_ghost_mirror"
+                    android:textColor="@color/vt_on_surface" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switch_mezo_tune"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/switch_mezo_tune"
+                    android:textColor="@color/vt_on_surface" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switch_heat_hyst"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/switch_heat_hyst"
+                    android:textColor="@color/vt_on_surface" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/switch_lif"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -117,6 +149,15 @@
                     android:layout_marginTop="4dp"
                     android:text="@string/switch_afk_guard"
                     android:textColor="@color/vt_on_surface" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_reset_mezo"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="@string/btn_reset_mezo"
+                    app:cornerRadius="12dp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
@@ -189,7 +230,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:text="Shizuku: Chưa phát hiện (dùng chế độ xả tụ mềm không cần Shizuku)"
+                    android:text="Đang dùng chế độ xả tụ Zero-Shizuku 3 tầng"
                     android:textColor="@color/vt_on_surface_variant"
                     android:textSize="12sp" />
             </LinearLayout>

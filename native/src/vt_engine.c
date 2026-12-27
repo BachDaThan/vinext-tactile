@@ -1,6 +1,24 @@
 #include "vt_engine.h"
 #include <string.h>
 
+/* Single-gate FFI entry guard (inspired by ViNext v11.0 vxs_gate_enter) */
+static inline bool vt_gate_enter(vt_engine_t *eng) {
+    if (eng == NULL || eng->magic != VT_ENGINE_MAGIC) {
+        return false;
+    }
+    if (eng->gate_depth != 0u) {
+        return false;
+    }
+    eng->gate_depth = 1u;
+    return true;
+}
+
+static inline void vt_gate_leave(vt_engine_t *eng) {
+    if (eng != NULL) {
+        eng->gate_depth = 0u;
+    }
+}
+
 void vt_config_init_default(vt_config_t *cfg, vt_panel_profile_t profile) {
     memset(cfg, 0, sizeof(*cfg));
     cfg->panel_profile = (uint32_t)profile;
@@ -75,12 +93,19 @@ void vt_engine_init(vt_engine_t *eng, const vt_config_t *cfg) {
     vt_dbscan_policy_reset(&eng->dbscan);
     vt_safety_reset(&eng->safety);
     vt_afk_guard_reset(&eng->afk);
+    vt_ghost_mirror_reset(&eng->mirror);
+    vt_mezo_reset(&eng->mezo, eng->cfg.beta, VT_LIF_TAU_MS);
+    vt_heat_hyst_reset(&eng->heat_hyst);
 }
 
 void vt_engine_configure(vt_engine_t *eng, const vt_config_t *cfg) {
-    if (eng == NULL || cfg == NULL) return;
+    if (!vt_gate_enter(eng) || cfg == NULL) {
+        vt_gate_leave(eng);
+        return;
+    }
     eng->cfg = *cfg;
     sanitize_config(&eng->cfg);
+    vt_gate_leave(eng);
 }
 
 static uint32_t count_active_pointers(const vt_one_euro_state_t *oe) {
@@ -91,17 +116,25 @@ static uint32_t count_active_pointers(const vt_one_euro_state_t *oe) {
     return n;
 }
 
-void vt_engine_process_touch(
+void vt_engine_process_touch_vsync(
     vt_engine_t *eng,
     const vt_touch_event_t *ev,
+    uint64_t next_vsync_us,
     vt_touch_output_t *out
 ) {
-    if (eng == NULL || ev == NULL || out == NULL) return;
+    if (ev == NULL || out == NULL) return;
     memset(out, 0, sizeof(*out));
     out->filtered_x = ev->x;
     out->filtered_y = ev->y;
     out->predicted_x = ev->x;
     out->predicted_y = ev->y;
+
+    /* Single-gate safety check: fail-open if state uninitialized or re-entrant */
+    if (!vt_gate_enter(eng)) {
+        out->decision = VT_DECISION_BYPASS_FAIL_OPEN;
+        return;
+    }
+
     out->ic_temp_c = eng->pino.ic_temp_c;
     out->buffer_pressure = eng->lif_fifo.buffer_pressure;
 
@@ -109,6 +142,7 @@ void vt_engine_process_touch(
     if (!eng->cfg.screen_on) {
         out->decision = VT_DECISION_BYPASS_DISABLED;
         out->flags |= VT_OUT_FLAG_ZERO_DRAIN;
+        vt_gate_leave(eng);
         return;
     }
 
@@ -124,12 +158,14 @@ void vt_engine_process_touch(
     if (!eng->cfg.enabled) {
         out->decision = VT_DECISION_BYPASS_DISABLED;
         eng->tel.passed_events++;
+        vt_gate_leave(eng);
         return;
     }
     if (eng->safety.emergency_bypass) {
         out->decision = VT_DECISION_BYPASS_FAIL_OPEN;
         out->flags |= VT_OUT_FLAG_EMERGENCY_BYPASS;
         eng->tel.passed_events++;
+        vt_gate_leave(eng);
         return;
     }
 
@@ -143,6 +179,7 @@ void vt_engine_process_touch(
         out->predicted_x = 0.0f;
         out->predicted_y = 0.0f;
         eng->tel.dropped_invalid++;
+        vt_gate_leave(eng);
         return;
     }
 
@@ -151,16 +188,25 @@ void vt_engine_process_touch(
         out->decision = VT_DECISION_BYPASS_SAFE_ZONE;
         vt_safety_record_pass(&eng->safety, ev->timestamp_us);
         eng->tel.passed_events++;
+        vt_gate_leave(eng);
         return;
     }
 
-    /* 4. PINO 1D Heat PDE periodic tick */
+    /* 4. PINO 1D Heat PDE periodic tick + HeatGuard Hysteresis (38.5°C / 36.5°C) */
     float tighten = 0.0f;
+    bool heat_engaged = false;
     if (eng->cfg.features & VT_FEAT_PINO_THERMAL) {
         vt_pino_thermal_tick(&eng->pino, ev->timestamp_us);
         tighten = eng->pino.thermal_tighten;
         if (eng->pino.ic_temp_c >= 38.0f) {
             out->flags |= VT_OUT_FLAG_THERMAL_THROTTLE;
+        }
+    }
+    if (eng->cfg.features & VT_FEAT_HEAT_HYST) {
+        heat_engaged = vt_heat_hyst_update(&eng->heat_hyst, eng->pino.ic_temp_c);
+        if (heat_engaged) {
+            out->flags |= VT_OUT_FLAG_HEAT_HYST_ENGAGED;
+            if (tighten < 0.55f) tighten = 0.55f;
         }
     }
     out->ic_temp_c = eng->pino.ic_temp_c;
@@ -170,13 +216,31 @@ void vt_engine_process_touch(
         out->decision = VT_DECISION_BYPASS_FAIL_OPEN;
         out->flags |= VT_OUT_FLAG_WATCHDOG_TRIPPED;
         eng->tel.passed_events++;
+        vt_gate_leave(eng);
         return;
+    }
+
+    /* 6. Kinematic Ghost-Mirror Disentangler (sweat/heat symmetric phantom points) */
+    if (eng->cfg.features & VT_FEAT_GHOST_MIRROR) {
+        if (vt_ghost_mirror_is_phantom(&eng->mirror, &eng->cfg, ev)) {
+            if (vt_safety_watchdog_check(&eng->safety, ev->timestamp_us, true)) {
+                out->decision = VT_DECISION_BYPASS_FAIL_OPEN;
+                out->flags |= VT_OUT_FLAG_WATCHDOG_TRIPPED;
+                eng->tel.passed_events++;
+                vt_gate_leave(eng);
+                return;
+            }
+            out->decision = VT_DECISION_DROP_GHOST_MIRROR;
+            eng->tel.dropped_mirrors++;
+            vt_gate_leave(eng);
+            return;
+        }
     }
 
     /* Compute spatial heatmap cell */
     uint16_t cell_idx = vt_heatmap_cell_index(ev->x, ev->y, eng->cfg.screen_width, eng->cfg.screen_height);
 
-    /* 6. Palm / wet-sweat / raindrop large-contact rejection (never drop UP/CANCEL) */
+    /* 7. Palm / wet-sweat / raindrop large-contact rejection (never drop UP/CANCEL) */
     if ((eng->cfg.features & VT_FEAT_PALM_WET) &&
         (ev->action == VT_ACTION_DOWN || ev->action == VT_ACTION_MOVE)) {
         float palm_thresh = eng->cfg.palm_major_px * (1.0f - 0.12f * tighten);
@@ -185,21 +249,30 @@ void vt_engine_process_touch(
                 out->decision = VT_DECISION_BYPASS_FAIL_OPEN;
                 out->flags |= VT_OUT_FLAG_WATCHDOG_TRIPPED;
                 eng->tel.passed_events++;
+                vt_gate_leave(eng);
                 return;
             }
             out->decision = VT_DECISION_DROP_PALM_WET;
             eng->tel.dropped_palms++;
+            vt_gate_leave(eng);
             return;
         }
     }
 
-    /* 7. Combine PINO thermal tighten with 1.58-bit quantized adaptive gain */
+    /* 8. Combine PINO thermal tighten with 1.58-bit quantized adaptive gain & MeZO tau */
     float effective_tighten = tighten;
     if (eng->cfg.features & VT_FEAT_DBSCAN) {
         effective_tighten = vt_clampf(tighten * eng->dbscan.adaptive_gain, 0.0f, 1.0f);
     }
+    if (eng->cfg.features & VT_FEAT_MEZO_TUNE) {
+        eng->lif_fifo.tau_ms = eng->mezo.tau_ms;
+        vt_mezo_tick(&eng->mezo, ev->timestamp_us, eng->lif_fifo.buffer_pressure, heat_engaged);
+        if (eng->mezo.flush_recommended) {
+            out->flags |= VT_OUT_FLAG_FLUSH_RECOMMENDED;
+        }
+    }
 
-    /* 8. LIF Time-Surface & FIFO Buffer Governor */
+    /* 9. LIF Time-Surface & FIFO Buffer Governor */
     vt_decision_t lif_dec = VT_DECISION_PASS;
     if (eng->cfg.features & VT_FEAT_LIF_FIFO) {
         lif_dec = vt_lif_fifo_eval(
@@ -212,14 +285,12 @@ void vt_engine_process_touch(
         (eng->cfg.features & VT_FEAT_DBSCAN) &&
         ev->action == VT_ACTION_DOWN &&
         vt_dbscan_is_hotspot(&eng->dbscan, cell_idx)) {
-        /* Allow user to override hotspot with deliberate firm press (>0.65 pressure) */
         if (ev->pressure < 0.65f) {
             lif_dec = VT_DECISION_DROP_GHOST_SPIKE;
         }
     }
 
     if (lif_dec != VT_DECISION_PASS) {
-        /* Record suspicious storm event into heatmap & recluster periodically */
         if ((eng->cfg.features & VT_FEAT_DBSCAN) && lif_dec == VT_DECISION_DROP_GHOST_SPIKE) {
             vt_dbscan_record_ghost(&eng->dbscan, cell_idx, ev->timestamp_us);
             if ((eng->tel.dropped_ghosts & 7ULL) == 0ULL) {
@@ -227,7 +298,6 @@ void vt_engine_process_touch(
             }
         }
 
-        /* Instant Watchdog 200ms safety net: never lock out human input */
         if (vt_safety_watchdog_check(&eng->safety, ev->timestamp_us, true)) {
             if (vt_safety_rollback(&eng->safety, &eng->one_euro)) {
                 out->flags |= VT_OUT_FLAG_ROLLBACK_APPLIED;
@@ -235,10 +305,10 @@ void vt_engine_process_touch(
             out->decision = VT_DECISION_BYPASS_FAIL_OPEN;
             out->flags |= VT_OUT_FLAG_WATCHDOG_TRIPPED;
             eng->tel.passed_events++;
+            vt_gate_leave(eng);
             return;
         }
 
-        /* Auto rollback filter if storm burst exceeds 12 consecutive drops */
         if (eng->lif_fifo.consecutive_storm == 12u) {
             if (vt_safety_rollback(&eng->safety, &eng->one_euro)) {
                 out->flags |= VT_OUT_FLAG_ROLLBACK_APPLIED;
@@ -251,17 +321,30 @@ void vt_engine_process_touch(
         } else {
             eng->tel.dropped_ghosts++;
         }
+        vt_gate_leave(eng);
         return;
     }
 
-    /* 9. Pass path: find/allocate static pointer slot & run 1€ + predictor */
+    /* 10. Pass path: find/allocate static pointer slot & run 1€ + VSync-locked predictor */
     int slot = vt_one_euro_find_or_alloc(&eng->one_euro, ev->pointer_id, ev->action);
     bool use_filter = (eng->cfg.features & VT_FEAT_ONE_EURO) != 0u;
     bool use_pred = (eng->cfg.features & VT_FEAT_PREDICTOR) != 0u;
 
+    /* Apply MeZO-tuned beta and VSync-locked lookahead horizon */
+    vt_config_t eff_cfg = eng->cfg;
+    if (eng->cfg.features & VT_FEAT_MEZO_TUNE) {
+        eff_cfg.beta = eng->mezo.beta;
+    }
+    if ((eng->cfg.features & VT_FEAT_VSYNC_LOCK) && next_vsync_us > ev->timestamp_us) {
+        float frame_ms = 1000.0f / vt_clampf(eng->cfg.refresh_hz, 30.0f, 240.0f);
+        float vsync_delta_ms = (float)(next_vsync_us - ev->timestamp_us) * 1e-3f;
+        /* Strictly clamp lookahead to upcoming VSync deadline (eliminates flick overshoot) */
+        eff_cfg.prediction_ms = vt_clampf(vsync_delta_ms, 0.0f, frame_ms);
+    }
+
     if (slot >= 0) {
         vt_one_euro_filter(
-            &eng->one_euro, slot, &eng->cfg, ev, effective_tighten,
+            &eng->one_euro, slot, &eff_cfg, ev, effective_tighten,
             use_filter, use_pred,
             &out->filtered_x, &out->filtered_y,
             &out->predicted_x, &out->predicted_y
@@ -269,14 +352,12 @@ void vt_engine_process_touch(
         if (ev->action == VT_ACTION_UP || ev->action == VT_ACTION_CANCEL) {
             vt_one_euro_release(&eng->one_euro, slot);
         } else if (ev->action == VT_ACTION_MOVE && (eng->cfg.features & VT_FEAT_DBSCAN)) {
-            /* Sustained real movement trains heatmap to avoid penalizing joystick area */
             if ((eng->tel.passed_events & 15ULL) == 0ULL) {
                 vt_dbscan_record_real_hold(&eng->dbscan, cell_idx);
             }
         }
     }
 
-    /* Periodically capture clean rollback snapshot on trusted pass events */
     if ((eng->tel.passed_events & 31ULL) == 0ULL) {
         vt_safety_capture_snapshot(&eng->safety, &eng->one_euro);
     }
@@ -285,6 +366,43 @@ void vt_engine_process_touch(
     eng->last_event_ts_us = ev->timestamp_us;
     eng->tel.passed_events++;
     out->decision = VT_DECISION_PASS;
+    vt_gate_leave(eng);
+}
+
+void vt_engine_process_touch(
+    vt_engine_t *eng,
+    const vt_touch_event_t *ev,
+    vt_touch_output_t *out
+) {
+    vt_engine_process_touch_vsync(eng, ev, 0ULL, out);
+}
+
+void vt_engine_notify_manual_discharge(vt_engine_t *eng, uint64_t now_us) {
+    if (!vt_gate_enter(eng)) {
+        vt_gate_leave(eng);
+        return;
+    }
+    if (eng->cfg.features & VT_FEAT_MEZO_TUNE) {
+        vt_mezo_on_manual_discharge(
+            &eng->mezo, now_us, eng->pino.ic_temp_c, eng->lif_fifo.buffer_pressure
+        );
+        eng->lif_fifo.tau_ms = eng->mezo.tau_ms;
+        eng->tel.mezo_updates = eng->mezo.update_count;
+    }
+    vt_safety_rollback(&eng->safety, &eng->one_euro);
+    eng->tel.discharge_triggers++;
+    vt_gate_leave(eng);
+}
+
+void vt_engine_reset_mezo(vt_engine_t *eng) {
+    if (!vt_gate_enter(eng)) {
+        vt_gate_leave(eng);
+        return;
+    }
+    vt_mezo_reset(&eng->mezo, eng->cfg.beta, VT_LIF_TAU_MS);
+    eng->lif_fifo.tau_ms = VT_LIF_TAU_MS;
+    eng->tel.mezo_updates = 0ULL;
+    vt_gate_leave(eng);
 }
 
 void vt_engine_update_thermal(
@@ -294,11 +412,18 @@ void vt_engine_update_thermal(
     float current_ma,
     bool charging
 ) {
-    if (eng == NULL) return;
+    if (!vt_gate_enter(eng)) {
+        vt_gate_leave(eng);
+        return;
+    }
     vt_pino_thermal_update(&eng->pino, now_us, battery_temp_c, current_ma, charging ? 1u : 0u);
+    if (eng->cfg.features & VT_FEAT_HEAT_HYST) {
+        vt_heat_hyst_update(&eng->heat_hyst, eng->pino.ic_temp_c);
+    }
     if (eng->cfg.features & VT_FEAT_DBSCAN) {
         vt_dbscan_recluster(&eng->dbscan, eng->pino.ic_temp_c, eng->lif_fifo.buffer_pressure);
     }
+    vt_gate_leave(eng);
 }
 
 bool vt_engine_update_imu(
@@ -308,9 +433,16 @@ bool vt_engine_update_imu(
     float gx, float gy, float gz,
     bool proximity_covered
 ) {
-    if (eng == NULL || !eng->cfg.screen_on) return false;
-    if (!(eng->cfg.features & VT_FEAT_AFK_GUARD)) return false;
-    return vt_afk_guard_update(&eng->afk, now_us, ax, ay, az, gx, gy, gz, proximity_covered);
+    if (!vt_gate_enter(eng)) {
+        vt_gate_leave(eng);
+        return false;
+    }
+    bool trigger = false;
+    if (eng->cfg.screen_on && (eng->cfg.features & VT_FEAT_AFK_GUARD)) {
+        trigger = vt_afk_guard_update(&eng->afk, now_us, ax, ay, az, gx, gy, gz, proximity_covered);
+    }
+    vt_gate_leave(eng);
+    return trigger;
 }
 
 bool vt_engine_update_volume_keys(
@@ -319,30 +451,48 @@ bool vt_engine_update_volume_keys(
     bool vol_up_pressed,
     bool vol_down_pressed
 ) {
-    if (eng == NULL) return false;
-    return vt_safety_update_key_chord(&eng->safety, now_ms, vol_up_pressed, vol_down_pressed);
+    if (!vt_gate_enter(eng)) {
+        vt_gate_leave(eng);
+        return false;
+    }
+    bool res = vt_safety_update_key_chord(&eng->safety, now_ms, vol_up_pressed, vol_down_pressed);
+    vt_gate_leave(eng);
+    return res;
 }
 
 void vt_engine_set_screen_on(vt_engine_t *eng, bool screen_on) {
-    if (eng == NULL) return;
+    if (!vt_gate_enter(eng)) {
+        vt_gate_leave(eng);
+        return;
+    }
     eng->cfg.screen_on = screen_on ? 1u : 0u;
     if (!screen_on) {
-        /* Drop active transient pointers while screen is off; keep thermal monitoring intact */
         vt_one_euro_reset(&eng->one_euro);
+        vt_ghost_mirror_reset(&eng->mirror);
         eng->lif_fifo.membrane_v = 0.0f;
         eng->lif_fifo.est_fifo_bytes = 0.0f;
         eng->lif_fifo.buffer_pressure = 0.0f;
     }
+    vt_gate_leave(eng);
 }
 
 void vt_engine_reset_safety(vt_engine_t *eng) {
-    if (eng == NULL) return;
+    if (!vt_gate_enter(eng)) {
+        vt_gate_leave(eng);
+        return;
+    }
     vt_safety_clear_emergency(&eng->safety);
+    vt_gate_leave(eng);
 }
 
 bool vt_engine_force_rollback(vt_engine_t *eng) {
-    if (eng == NULL) return false;
-    return vt_safety_rollback(&eng->safety, &eng->one_euro);
+    if (!vt_gate_enter(eng)) {
+        vt_gate_leave(eng);
+        return false;
+    }
+    bool ok = vt_safety_rollback(&eng->safety, &eng->one_euro);
+    vt_gate_leave(eng);
+    return ok;
 }
 
 void vt_engine_get_telemetry(const vt_engine_t *eng, vt_telemetry_t *out) {
@@ -354,6 +504,10 @@ void vt_engine_get_telemetry(const vt_engine_t *eng, vt_telemetry_t *out) {
     out->buffer_pressure = eng->lif_fifo.buffer_pressure;
     out->lif_potential = eng->lif_fifo.membrane_v;
     out->thermal_tighten = eng->pino.thermal_tighten;
+    out->tuned_beta = eng->mezo.beta;
+    out->tuned_tau_ms = eng->mezo.tau_ms;
+    out->mezo_updates = eng->mezo.update_count;
+    out->dropped_mirrors = eng->mirror.rejected_count;
     out->active_pointers = count_active_pointers(&eng->one_euro);
     out->hotspot_cells = eng->dbscan.hotspot_count;
     out->watchdog_trips = eng->safety.watchdog_trips;
@@ -363,6 +517,8 @@ void vt_engine_get_telemetry(const vt_engine_t *eng, vt_telemetry_t *out) {
     out->emergency_bypass = eng->safety.emergency_bypass;
     out->watchdog_open = eng->safety.watchdog_open;
     out->zero_drain = (uint8_t)(eng->cfg.screen_on ? 0u : 1u);
+    out->heat_hyst_engaged = eng->heat_hyst.engaged;
+    out->flush_recommended = eng->mezo.flush_recommended;
 }
 
 uint32_t vt_engine_state_size_bytes(void) {

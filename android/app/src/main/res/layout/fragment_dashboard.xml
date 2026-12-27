@@ -35,7 +35,7 @@
                     android:background="@drawable/bg_pill_badge"
                     android:paddingHorizontal="14dp"
                     android:paddingVertical="4dp"
-                    android:text="0-Root · Anti-Cheat Safe"
+                    android:text="v2.0 · 0-Root · Play Protect Clean"
                     android:textColor="@color/vt_on_primary_container"
                     android:textSize="12sp"
                     android:textStyle="bold" />
@@ -65,6 +65,16 @@
                     android:text="Pin: --°C · IC dự báo: --°C · RAM lõi: -- B"
                     android:textColor="@color/vt_on_surface_variant"
                     android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/tv_mezo_telemetry"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:gravity="center"
+                    android:text="MeZO: β=0.0120 · τ=15.0ms · HeatGuard: Sẵn sàng"
+                    android:textColor="@color/vt_primary"
+                    android:textSize="12sp" />
 
                 <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/switch_master"
@@ -122,7 +132,7 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Auto-Activation Game List Card -->
+        <!-- Split-Substrate Guard Plugin & PQ OTA Card -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -141,10 +151,81 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="@string/game_list_title"
+                    android:text="Kiến trúc Split-Substrate &amp; Cập nhật Hậu lượng tử"
                     android:textColor="@color/vt_on_surface"
                     android:textSize="15sp"
                     android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tv_plugin_status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="Guard Plugin: Đang kiểm tra..."
+                    android:textColor="@color/vt_on_surface_variant"
+                    android:textSize="13sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_install_plugin"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="@string/install_plugin_btn"
+                    app:cornerRadius="12dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_check_ota"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="@string/check_ota_btn"
+                    app:cornerRadius="12dp" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Auto-Activation App/Game Allowlist Card -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            app:cardBackgroundColor="@color/vt_surface_card"
+            app:cardCornerRadius="16dp"
+            app:strokeColor="@color/vt_stroke"
+            app:strokeWidth="1dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/game_list_title"
+                        android:textColor="@color/vt_on_surface"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_add_app"
+                        style="@style/Widget.Material3.Button.TonalButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:minHeight="36dp"
+                        android:text="@string/btn_add_app"
+                        android:textSize="12sp"
+                        app:cornerRadius="10dp" />
+                </LinearLayout>
 
                 <androidx.recyclerview.widget.RecyclerView
                     android:id="@+id/rv_games"

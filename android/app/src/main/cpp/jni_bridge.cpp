@@ -4,10 +4,11 @@
 
 extern "C" {
 #include "vt_engine.h"
+#include "vt_pq_verify.h"
 }
 
 /* Single static L1-cache-resident engine instance: ZERO malloc on hot path.
- * Size is compile-time asserted <= 8192 bytes (currently 2064 bytes). */
+ * Size is compile-time asserted <= 8192 bytes (currently 2496 bytes). */
 static vt_engine_t g_engine;
 static bool g_initialized = false;
 
@@ -73,13 +74,14 @@ Java_com_vinext_tactile_core_NativeTactileEngine_nativeConfigure(
     vt_engine_configure(&g_engine, &cfg);
 }
 
-/* Zero-allocation hot path: writes 6 floats into caller-reused float[8] buffer:
+/* Zero-allocation hot path: writes 8 floats into caller-reused float[8] buffer:
  * [0]=decision, [1]=flags, [2]=filtX, [3]=filtY, [4]=predX, [5]=predY, [6]=pressure, [7]=icTemp */
 extern "C" JNIEXPORT jint JNICALL
-Java_com_vinext_tactile_core_NativeTactileEngine_nativeProcessTouch(
+Java_com_vinext_tactile_core_NativeTactileEngine_nativeProcessTouchVsync(
     JNIEnv *env,
     jobject /*thiz*/,
     jlong timestampUs,
+    jlong nextVsyncUs,
     jint pointerId,
     jint action,
     jfloat x,
@@ -98,8 +100,9 @@ Java_com_vinext_tactile_core_NativeTactileEngine_nativeProcessTouch(
     ev.pressure = static_cast<float>(pressure);
     ev.touch_major = static_cast<float>(touchMajor);
 
+    uint64_t vsync = (nextVsyncUs > 0) ? static_cast<uint64_t>(nextVsyncUs) : 0ULL;
     vt_touch_output_t out;
-    vt_engine_process_touch(&g_engine, &ev, &out);
+    vt_engine_process_touch_vsync(&g_engine, &ev, vsync, &out);
 
     if (outBuf != nullptr && env->GetArrayLength(outBuf) >= 8) {
         jfloat tmp[8];
@@ -114,6 +117,25 @@ Java_com_vinext_tactile_core_NativeTactileEngine_nativeProcessTouch(
         env->SetFloatArrayRegion(outBuf, 0, 8, tmp);
     }
     return static_cast<jint>(out.decision);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_vinext_tactile_core_NativeTactileEngine_nativeNotifyManualDischarge(
+    JNIEnv * /*env*/,
+    jobject /*thiz*/,
+    jlong nowUs
+) {
+    ensure_init();
+    vt_engine_notify_manual_discharge(&g_engine, (nowUs >= 0) ? static_cast<uint64_t>(nowUs) : 0ULL);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_vinext_tactile_core_NativeTactileEngine_nativeResetMezo(
+    JNIEnv * /*env*/,
+    jobject /*thiz*/
+) {
+    ensure_init();
+    vt_engine_reset_mezo(&g_engine);
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -217,7 +239,47 @@ Java_com_vinext_tactile_core_NativeTactileEngine_nativeGetStateSizeBytes(
     return static_cast<jint>(vt_engine_state_size_bytes());
 }
 
-/* Fill caller-reused float[14] telemetry snapshot (zero allocations) */
+/* On-demand Post-Quantum VNVC certificate verification (FIPS 202 + FIPS 205 SLH-DSA-SHAKE-128f) */
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_vinext_tactile_core_NativeTactileEngine_nativeVerifyVnvcCert(
+    JNIEnv *env,
+    jobject /*thiz*/,
+    jbyteArray payloadArr,
+    jbyteArray certArr,
+    jbyteArray pkArr
+) {
+    if (payloadArr == nullptr || certArr == nullptr || pkArr == nullptr) {
+        return JNI_FALSE;
+    }
+    jsize pkLen = env->GetArrayLength(pkArr);
+    if (pkLen != static_cast<jsize>(VT_SLH_PK_BYTES)) {
+        return JNI_FALSE;
+    }
+    jsize payloadLen = env->GetArrayLength(payloadArr);
+    jsize certLen = env->GetArrayLength(certArr);
+
+    vt_slh_pk_t pk;
+    env->GetByteArrayRegion(pkArr, 0, static_cast<jsize>(VT_SLH_PK_BYTES), reinterpret_cast<jbyte *>(pk.raw));
+
+    jbyte *payloadPtr = env->GetByteArrayElements(payloadArr, nullptr);
+    jbyte *certPtr = env->GetByteArrayElements(certArr, nullptr);
+    int ok = 0;
+    if (payloadPtr != nullptr && certPtr != nullptr) {
+        ok = vt_vnvc_verify(
+            reinterpret_cast<const uint8_t *>(payloadPtr),
+            static_cast<size_t>(payloadLen),
+            reinterpret_cast<const uint8_t *>(certPtr),
+            static_cast<size_t>(certLen),
+            &pk,
+            nullptr
+        );
+    }
+    if (payloadPtr != nullptr) env->ReleaseByteArrayElements(payloadArr, payloadPtr, JNI_ABORT);
+    if (certPtr != nullptr) env->ReleaseByteArrayElements(certArr, certPtr, JNI_ABORT);
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+/* Fill caller-reused float[19] telemetry snapshot (zero allocations) */
 extern "C" JNIEXPORT void JNICALL
 Java_com_vinext_tactile_core_NativeTactileEngine_nativeGetTelemetry(
     JNIEnv *env,
@@ -225,12 +287,12 @@ Java_com_vinext_tactile_core_NativeTactileEngine_nativeGetTelemetry(
     jfloatArray outTelemetry
 ) {
     ensure_init();
-    if (outTelemetry == nullptr || env->GetArrayLength(outTelemetry) < 14) {
+    if (outTelemetry == nullptr || env->GetArrayLength(outTelemetry) < 19) {
         return;
     }
     vt_telemetry_t tel;
     vt_engine_get_telemetry(&g_engine, &tel);
-    jfloat buf[14];
+    jfloat buf[19];
     buf[0]  = static_cast<jfloat>(tel.total_events);
     buf[1]  = static_cast<jfloat>(tel.passed_events);
     buf[2]  = static_cast<jfloat>(tel.dropped_duplicates);
@@ -244,6 +306,17 @@ Java_com_vinext_tactile_core_NativeTactileEngine_nativeGetTelemetry(
     buf[10] = tel.buffer_pressure;
     buf[11] = tel.thermal_tighten;
     buf[12] = static_cast<jfloat>(tel.afk_active);
-    buf[13] = static_cast<jfloat>(tel.emergency_bypass | (tel.watchdog_open << 1) | (tel.zero_drain << 2));
-    env->SetFloatArrayRegion(outTelemetry, 0, 14, buf);
+    buf[13] = static_cast<jfloat>(
+        tel.emergency_bypass
+        | (tel.watchdog_open << 1)
+        | (tel.zero_drain << 2)
+        | (tel.heat_hyst_engaged << 3)
+        | (tel.flush_recommended << 4)
+    );
+    buf[14] = static_cast<jfloat>(tel.dropped_mirrors);
+    buf[15] = static_cast<jfloat>(tel.mezo_updates);
+    buf[16] = tel.tuned_beta;
+    buf[17] = tel.tuned_tau_ms;
+    buf[18] = static_cast<jfloat>(VT_ENGINE_ABI_VERSION);
+    env->SetFloatArrayRegion(outTelemetry, 0, 19, buf);
 }

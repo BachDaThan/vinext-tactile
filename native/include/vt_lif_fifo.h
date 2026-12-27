@@ -17,6 +17,7 @@ typedef struct vt_lif_tap_record {
 typedef struct vt_lif_fifo_state {
     vt_lif_tap_record_t ring[VT_LIF_RING_CAPACITY];
     float    membrane_v;        /* LIF membrane potential [0..1+] */
+    float    tau_ms;            /* MeZO-tunable decay constant (default 15 ms) */
     uint64_t last_decay_us;
     uint64_t last_down_us;
     uint64_t last_move_us;

@@ -47,13 +47,17 @@ class TactileConfig(context: Context) {
             featuresMask = NativeTactileEngine.FEAT_ALL
             floatingDischargeEnabled = true
         } else {
-            // OEM 10pt / 120Hz Pro-Gaming: prioritize micro-jitter, prediction, wet/palm reject, AFK guard
+            // OEM 10pt / 120Hz Pro-Gaming: prioritize micro-jitter, VSync prediction, ghost-mirror, MeZO, wet/palm reject, AFK guard
             featuresMask = NativeTactileEngine.FEAT_ONE_EURO or
                 NativeTactileEngine.FEAT_PREDICTOR or
                 NativeTactileEngine.FEAT_LIF_FIFO or
                 NativeTactileEngine.FEAT_PINO_THERMAL or
                 NativeTactileEngine.FEAT_PALM_WET or
-                NativeTactileEngine.FEAT_AFK_GUARD
+                NativeTactileEngine.FEAT_AFK_GUARD or
+                NativeTactileEngine.FEAT_VSYNC_LOCK or
+                NativeTactileEngine.FEAT_GHOST_MIRROR or
+                NativeTactileEngine.FEAT_MEZO_TUNE or
+                NativeTactileEngine.FEAT_HEAT_HYST
             floatingDischargeEnabled = false
         }
     }

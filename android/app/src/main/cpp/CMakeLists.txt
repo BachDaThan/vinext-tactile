@@ -13,7 +13,11 @@ add_library(
     "${VT_NATIVE_DIR}/src/vt_dbscan_policy.c"
     "${VT_NATIVE_DIR}/src/vt_safety.c"
     "${VT_NATIVE_DIR}/src/vt_afk_guard.c"
+    "${VT_NATIVE_DIR}/src/vt_ghost_mirror.c"
+    "${VT_NATIVE_DIR}/src/vt_mezo.c"
+    "${VT_NATIVE_DIR}/src/vt_heat_hyst.c"
     "${VT_NATIVE_DIR}/src/vt_engine.c"
+    "${VT_NATIVE_DIR}/src/vt_pq_verify.c"
 )
 
 target_include_directories(

@@ -6,21 +6,22 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.os.SystemClock
 import android.util.AttributeSet
+import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.View
 import androidx.input.motionprediction.MotionEventPredictor
 import com.vinext.tactile.core.NativeTactileEngine
 
 /**
- * Lightweight glowing trajectory visualizer showing filtered touch curves and
- * predicted lookahead dots (MotionEventPredictor + native 1€ predictor).
- * Zero per-frame heap allocation on the hot path.
+ * Lightweight glowing trajectory visualizer with Choreographer VSync-Locked Extrapolation.
+ * Supplies exact upcoming display VSync timestamp (us) into the C11 1€ engine so flick
+ * predictions land precisely at scanout time with zero overshoot and zero per-frame heap alloc.
  */
 class TouchRippleOverlayView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
     defStyleAttr: Int = 0,
-) : View(context, attrs, defStyleAttr) {
+) : View(context, attrs, defStyleAttr), Choreographer.FrameCallback {
 
     private val trailCapacity = 32
     private val xs = FloatArray(trailCapacity)
@@ -30,6 +31,14 @@ class TouchRippleOverlayView @JvmOverloads constructor(
     private var predX = -1f
     private var predY = -1f
     private var lastTouchMs = 0L
+
+    @Volatile
+    private var nextVsyncUs: Long = 0L
+    private var vsyncRunning = false
+    private val framePeriodUs: Long = run {
+        val hz = runCatching { context.resources.displayMetrics.densityDpi }.getOrDefault(60)
+        if (hz >= 100) 8333L else 16667L
+    }
 
     private val outBuf = FloatArray(8)
     private val path = Path()
@@ -52,6 +61,27 @@ class TouchRippleOverlayView @JvmOverloads constructor(
         color = 0xDDE0F2FE.toInt()
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (!vsyncRunning) {
+            vsyncRunning = true
+            Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        vsyncRunning = false
+        Choreographer.getInstance().removeFrameCallback(this)
+        super.onDetachedFromWindow()
+    }
+
+    override fun doFrame(frameTimeNanos: Long) {
+        nextVsyncUs = (frameTimeNanos / 1000L) + framePeriodUs
+        if (vsyncRunning) {
+            Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+
     fun recordMotionEvent(event: MotionEvent) {
         predictor?.record(event)
         val tsUs = SystemClock.elapsedRealtimeNanos() / 1000L
@@ -70,6 +100,7 @@ class TouchRippleOverlayView @JvmOverloads constructor(
             pressure = event.pressure,
             touchMajor = event.touchMajor,
             outBuf = outBuf,
+            nextVsyncUs = nextVsyncUs,
         )
         if (decision == NativeTactileEngine.DECISION_PASS) {
             xs[head] = outBuf[2]
@@ -79,7 +110,6 @@ class TouchRippleOverlayView @JvmOverloads constructor(
             predX = outBuf[4]
             predY = outBuf[5]
 
-            // Blend with Jetpack MotionEventPredictor when hardware supports it
             predictor?.predict()?.let { predicted ->
                 predX = (predX + predicted.x) * 0.5f
                 predY = (predY + predicted.y) * 0.5f

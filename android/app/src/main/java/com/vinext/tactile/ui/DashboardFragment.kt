@@ -1,6 +1,7 @@
 package com.vinext.tactile.ui
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -18,8 +19,10 @@ import com.vinext.tactile.R
 import com.vinext.tactile.ViNextTactileApp
 import com.vinext.tactile.core.HardwareProfiler
 import com.vinext.tactile.core.NativeTactileEngine
-import com.vinext.tactile.core.ShizukuDisplayBridge
+import com.vinext.tactile.core.OtaUpdateChecker
+import com.vinext.tactile.core.SubstrateBridgeClient
 import com.vinext.tactile.core.ThermalTelemetry
+import com.vinext.tactile.core.ZeroShizukuFlushCoordinator
 import com.vinext.tactile.service.TactileOverlayService
 
 class DashboardFragment : Fragment() {
@@ -28,8 +31,12 @@ class DashboardFragment : Fragment() {
     private lateinit var gauge: PressureGaugeView
     private lateinit var tvStatus: TextView
     private lateinit var tvSummary: TextView
+    private lateinit var tvMezo: TextView
     private lateinit var tvBadge: TextView
+    private lateinit var tvPluginStatus: TextView
+    private lateinit var btnInstallPlugin: MaterialButton
     private lateinit var btnResetSafety: MaterialButton
+    private lateinit var rvGames: RecyclerView
 
     private val telemetryRunnable = object : Runnable {
         override fun run() {
@@ -52,13 +59,17 @@ class DashboardFragment : Fragment() {
         gauge = view.findViewById(R.id.pressure_gauge)
         tvStatus = view.findViewById(R.id.tv_shield_status)
         tvSummary = view.findViewById(R.id.tv_telemetry_summary)
+        tvMezo = view.findViewById(R.id.tv_mezo_telemetry)
         tvBadge = view.findViewById(R.id.tv_profile_badge)
+        tvPluginStatus = view.findViewById(R.id.tv_plugin_status)
+        btnInstallPlugin = view.findViewById(R.id.btn_install_plugin)
         btnResetSafety = view.findViewById(R.id.btn_reset_safety)
+        rvGames = view.findViewById(R.id.rv_games)
 
         tvBadge.text = if (profile.isReplacement5Pt) {
-            "0-Root · Hồ sơ ≤5 điểm chạm"
+            "v2.0 · ≤5 điểm chạm · Play Protect Clean"
         } else {
-            "0-Root · Pro-Gaming ${profile.refreshHz.toInt()}Hz"
+            "v2.0 · Pro-Gaming ${profile.refreshHz.toInt()}Hz"
         }
 
         val switchMaster = view.findViewById<MaterialSwitch>(R.id.switch_master)
@@ -112,14 +123,9 @@ class DashboardFragment : Fragment() {
         }
 
         view.findViewById<MaterialButton>(R.id.btn_discharge_now).setOnClickListener {
-            ShizukuDisplayBridge.triggerDischarge(150L) { res ->
-                val msg = when (res) {
-                    is ShizukuDisplayBridge.DischargeResult.HardwarePulse ->
-                        "Đã xả tụ phần cứng ${res.durationMs}ms qua Shizuku"
-                    is ShizukuDisplayBridge.DischargeResult.SoftRollback ->
-                        res.reason
-                }
-                Toast.makeText(requireContext(), msg, Toast.LENGTH_SHORT).show()
+            ZeroShizukuFlushCoordinator.execute(requireContext(), manualTrigger = true) { out ->
+                Toast.makeText(requireContext(), out.summary, Toast.LENGTH_SHORT).show()
+                refreshTelemetry()
             }
         }
 
@@ -129,18 +135,63 @@ class DashboardFragment : Fragment() {
             refreshTelemetry()
         }
 
-        // Game auto-activation allowlist
-        val rv = view.findViewById<RecyclerView>(R.id.rv_games)
-        rv.layoutManager = LinearLayoutManager(requireContext())
-        val gameItems = listOf(
-            "Liên Quân Mobile" to "com.garena.game.kgvn",
-            "PUBG Mobile" to "com.tencent.ig",
-            "Free Fire" to "com.dts.freefireth",
-            "Mobile Legends" to "com.mobile.legends",
-            "Genshin Impact" to "com.miHoYo.GenshinImpact",
-            "Tốc Chiến (Wild Rift)" to "com.riotgames.league.wildrift",
+        btnInstallPlugin.setOnClickListener {
+            val ctx = requireContext()
+            if (SubstrateBridgeClient.isPluginInstalled(ctx)) {
+                val launch = ctx.packageManager.getLaunchIntentForPackage(SubstrateBridgeClient.PLUGIN_PACKAGE)
+                if (launch != null) {
+                    startActivity(launch)
+                    return@setOnClickListener
+                }
+            }
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SubstrateBridgeClient.PLUGIN_DOWNLOAD_URL)))
+        }
+
+        view.findViewById<MaterialButton>(R.id.btn_check_ota).setOnClickListener {
+            Toast.makeText(requireContext(), "Đang kiểm tra bản phát hành GitHub...", Toast.LENGTH_SHORT).show()
+            OtaUpdateChecker.checkLatest { res ->
+                val ctx = context ?: return@checkLatest
+                res.onSuccess { info ->
+                    Toast.makeText(ctx, "Bản mới nhất: ${info.tagName} · ${info.pqVerifiedNote}", Toast.LENGTH_LONG).show()
+                }.onFailure {
+                    Toast.makeText(ctx, "Không kết nối được GitHub Releases", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        rvGames.layoutManager = LinearLayoutManager(requireContext())
+        refreshGameList()
+
+        view.findViewById<MaterialButton>(R.id.btn_add_app).setOnClickListener {
+            AppPickerDialog.show(requireContext(), cfg.autoActivatePackages) { updated ->
+                cfg.autoActivatePackages = updated
+                refreshGameList()
+                Toast.makeText(requireContext(), "Đã lưu ${updated.size} ứng dụng tự kích hoạt", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun refreshGameList() {
+        val ctx = context ?: return
+        val cfg = (requireActivity().application as ViNextTactileApp).config
+        val pm = ctx.packageManager
+        val knownLabels = mapOf(
+            "com.garena.game.kgvn" to "Liên Quân Mobile",
+            "com.tencent.ig" to "PUBG Mobile",
+            "com.dts.freefireth" to "Free Fire",
+            "com.mobile.legends" to "Mobile Legends",
+            "com.miHoYo.GenshinImpact" to "Genshin Impact",
+            "com.riotgames.league.wildrift" to "Tốc Chiến (Wild Rift)",
         )
-        rv.adapter = GameListAdapter(gameItems, cfg.autoActivatePackages) { pkg, checked ->
+        val pkgs = (knownLabels.keys + cfg.autoActivatePackages).distinct().sorted()
+        val gameItems = pkgs.map { pkg ->
+            val label = knownLabels[pkg] ?: runCatching {
+                val ai = pm.getApplicationInfo(pkg, 0)
+                pm.getApplicationLabel(ai).toString()
+            }.getOrDefault(pkg)
+            label to pkg
+        }
+        rvGames.adapter = GameListAdapter(gameItems, cfg.autoActivatePackages) { pkg, checked ->
             val updated = cfg.autoActivatePackages.toMutableSet()
             if (checked) updated.add(pkg) else updated.remove(pkg)
             cfg.autoActivatePackages = updated
@@ -149,12 +200,33 @@ class DashboardFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
+        refreshPluginCard()
         handler.post(telemetryRunnable)
     }
 
     override fun onPause() {
         handler.removeCallbacks(telemetryRunnable)
         super.onPause()
+    }
+
+    private fun refreshPluginCard() {
+        val ctx = context ?: return
+        val installed = SubstrateBridgeClient.isPluginInstalled(ctx)
+        val matched = SubstrateBridgeClient.hasMatchingSignature(ctx)
+        when {
+            installed && matched -> {
+                tvPluginStatus.text = "Guard Plugin: Đã cài & khớp chữ ký SUBSTRATE_BRIDGE (Safe-Null Flush & Phím cứng sẵn sàng)"
+                btnInstallPlugin.text = "Mở Guard Plugin (Kiểm tra trạng thái)"
+            }
+            installed && !matched -> {
+                tvPluginStatus.text = "Guard Plugin: Cảnh báo — chữ ký APK không khớp với Core!"
+                btnInstallPlugin.text = getString(R.string.install_plugin_btn)
+            }
+            else -> {
+                tvPluginStatus.text = "Guard Plugin: Chưa cài — Đang bảo vệ bằng Đảo cực OLED 33ms + Rollback lõi C11"
+                btnInstallPlugin.text = getString(R.string.install_plugin_btn)
+            }
+        }
     }
 
     private fun refreshTelemetry() {
@@ -175,16 +247,27 @@ class DashboardFragment : Fragment() {
             snap.watchdogOpen -> "Watchdog 200ms đang mở (Fail-Open)"
             !cfg.masterEnabled -> getString(R.string.shield_paused)
             snap.afkActive -> "Chống AFK đang giữ sáng màn hình"
+            snap.flushRecommended -> "HeatGuard ≥38.5°C — Đề xuất xả tụ"
             else -> getString(R.string.shield_active)
         }
 
         val stateBytes = if (snap.stateSizeBytes > 0) "${snap.stateSizeBytes} B" else "N/A (JVM)"
+        val totalBlocked = snap.droppedDuplicates + snap.droppedGhosts + snap.droppedPalms + snap.droppedMirrors
         tvSummary.text = String.format(
-            "Pin: %.1f°C · IC dự báo: %.1f°C · Chặn nhiễu: %d · RAM lõi: %s",
+            "Pin: %.1f°C · IC: %.1f°C · Chặn: %d (Bóng ma: %d) · RAM: %s",
             reading.tempC,
             icTemp,
-            snap.droppedDuplicates + snap.droppedGhosts + snap.droppedPalms,
+            totalBlocked,
+            snap.droppedMirrors,
             stateBytes,
+        )
+        val hystLabel = if (snap.heatHystEngaged) "KHÓA ≥38.5°C" else "Bình thường (<36.5°C)"
+        tvMezo.text = String.format(
+            "MeZO: β=%.4f · τ=%.1fms (%d lần) · HeatGuard: %s",
+            snap.tunedBeta,
+            snap.tunedTauMs,
+            snap.mezoUpdates,
+            hystLabel,
         )
     }
 
