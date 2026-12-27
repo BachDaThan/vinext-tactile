@@ -1,0 +1,45 @@
+// ViNext Tactile v2.1.0 — Quy tắc lọc cảm ứng thích ứng viết bằng ngôn ngữ ViNext (.vn)
+// Biên dịch sang WebAssembly 1.0 0-libc (0 import, < 2 KB) bởi scripts/compile_vn_wasm.py
+// @require ic_temp >= 0.0 && ic_temp <= 85.0
+// @require speed_px_ms >= 0.0 && speed_px_ms <= 50.0
+// @require max_pts >= 1 && max_pts <= 20
+// @ensure ket_qua >= 0.65 && ket_qua <= 2.25
+
+hàm tinh_nguong_loc(ic_temp: f32, speed_px_ms: f32, max_pts: i32) -> f32 {
+    biến he_so = 1.0;
+
+    // Màn hình linh kiện <= 5 điểm chạm cần siết dead-band chống nhiễu tĩnh điện
+    nếu (max_pts <= 5) {
+        he_so = 1.18;
+    } ngược_lại {
+        he_so = 0.88;
+    }
+
+    // Bù nhiệt độ IC theo vùng trễ HeatGuard (nóng >= 38.5°C -> tăng cường lọc xung)
+    nếu (ic_temp >= 38.5) {
+        he_so = he_so + 0.32;
+    } ngược_lại {
+        nếu (ic_temp >= 36.5) {
+            he_so = he_so + 0.10;
+        }
+    }
+
+    // Khi người chơi vẩy/vuốt nhanh -> hạ ngưỡng lọc để tránh trễ quỹ đạo VSync
+    nếu (speed_px_ms >= 1.8) {
+        he_so = he_so - 0.16;
+    }
+
+    // Kẹp biên an toàn (@ensure)
+    nếu (he_so < 0.65) {
+        he_so = 0.65;
+    }
+    nếu (he_so > 2.25) {
+        he_so = 2.25;
+    }
+
+    trả_về he_so;
+}
+
+hàm phien_ban() -> i32 {
+    trả_về 210;
+}

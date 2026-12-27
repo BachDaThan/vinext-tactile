@@ -5,11 +5,13 @@
 extern "C" {
 #include "vt_engine.h"
 #include "vt_pq_verify.h"
+#include "vt_wasm_vm.h"
 }
 
 /* Single static L1-cache-resident engine instance: ZERO malloc on hot path.
  * Size is compile-time asserted <= 8192 bytes (currently 2496 bytes). */
 static vt_engine_t g_engine;
+static vt_wasm_hotswap_t g_wasm_hs;
 static bool g_initialized = false;
 
 static inline void ensure_init() {
@@ -17,6 +19,7 @@ static inline void ensure_init() {
         vt_config_t cfg;
         vt_config_init_default(&cfg, VT_PROFILE_REPLACEMENT_5PT);
         vt_engine_init(&g_engine, &cfg);
+        vt_wasm_hotswap_init(&g_wasm_hs);
         g_initialized = true;
     }
 }
@@ -319,4 +322,65 @@ Java_com_vinext_tactile_core_NativeTactileEngine_nativeGetTelemetry(
     buf[17] = tel.tuned_tau_ms;
     buf[18] = static_cast<jfloat>(VT_ENGINE_ABI_VERSION);
     env->SetFloatArrayRegion(outTelemetry, 0, 19, buf);
+}
+
+/* v2.1.0: Atomic double-buffered Hot-Swap of PQ-signed VNM1 WebAssembly ruleset */
+extern "C" JNIEXPORT jint JNICALL
+Java_com_vinext_tactile_core_NativeTactileEngine_nativeHotSwapWasmModule(
+    JNIEnv *env,
+    jobject /*thiz*/,
+    jbyteArray vnm1Arr,
+    jbyteArray pkArr
+) {
+    ensure_init();
+    if (vnm1Arr == nullptr || pkArr == nullptr) return VT_WASM_ERR_BAD_HDR;
+    if (env->GetArrayLength(pkArr) != static_cast<jsize>(VT_SLH_PK_BYTES)) {
+        return VT_WASM_ERR_PQ_SIG;
+    }
+    vt_slh_pk_t pk;
+    env->GetByteArrayRegion(pkArr, 0, static_cast<jsize>(VT_SLH_PK_BYTES), reinterpret_cast<jbyte *>(pk.raw));
+    jsize len = env->GetArrayLength(vnm1Arr);
+    jbyte *ptr = env->GetByteArrayElements(vnm1Arr, nullptr);
+    int rc = VT_WASM_ERR_BAD_HDR;
+    if (ptr != nullptr) {
+        rc = vt_wasm_hotswap_vnm1(&g_wasm_hs, reinterpret_cast<const uint8_t *>(ptr), static_cast<size_t>(len), &pk);
+        env->ReleaseByteArrayElements(vnm1Arr, ptr, JNI_ABORT);
+    }
+    return static_cast<jint>(rc);
+}
+
+extern "C" JNIEXPORT jfloat JNICALL
+Java_com_vinext_tactile_core_NativeTactileEngine_nativeEvalWasmFilter(
+    JNIEnv * /*env*/,
+    jobject /*thiz*/,
+    jfloat icTemp,
+    jfloat speedPxMs,
+    jint maxPts
+) {
+    ensure_init();
+    return vt_wasm_eval_filter_mult(&g_wasm_hs, static_cast<float>(icTemp), static_cast<float>(speedPxMs), static_cast<int32_t>(maxPts), 1.0f);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_vinext_tactile_core_NativeTactileEngine_nativeGetWasmTelemetry(
+    JNIEnv *env,
+    jobject /*thiz*/,
+    jlongArray out6
+) {
+    ensure_init();
+    if (out6 == nullptr || env->GetArrayLength(out6) < 6) return;
+    jlong buf[6];
+    buf[0] = static_cast<jlong>(vt_wasm_get_active_version(&g_wasm_hs));
+    buf[1] = static_cast<jlong>(__atomic_load_n(&g_wasm_hs.swap_count, __ATOMIC_RELAXED));
+    buf[2] = static_cast<jlong>(__atomic_load_n(&g_wasm_hs.reject_count, __ATOMIC_RELAXED));
+    buf[3] = static_cast<jlong>(__atomic_load_n(&g_wasm_hs.fuel_trips, __ATOMIC_RELAXED));
+    buf[4] = static_cast<jlong>(__atomic_load_n(&g_wasm_hs.total_calls, __ATOMIC_RELAXED));
+    uint8_t h[8];
+    vt_wasm_get_active_hash_prefix(&g_wasm_hs, h);
+    uint64_t hp = 0ULL;
+    for (int i = 0; i < 8; ++i) {
+        hp = (hp << 8u) | static_cast<uint64_t>(h[i]);
+    }
+    buf[5] = static_cast<jlong>(hp);
+    env->SetLongArrayRegion(out6, 0, 6, buf);
 }

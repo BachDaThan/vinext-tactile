@@ -83,6 +83,41 @@ object NativeTactileEngine {
 
     private val reusableOutBuf = FloatArray(8)
     private val reusableTelBuf = FloatArray(19)
+    private val reusableWasmBuf = LongArray(6)
+
+    data class WasmTelemetry(
+        val activeVersion: Int = 0,
+        val swapCount: Long = 0L,
+        val rejectCount: Long = 0L,
+        val fuelTrips: Long = 0L,
+        val totalCalls: Long = 0L,
+        val hashPrefixHex: String = "0000000000000000",
+    )
+
+    fun hotSwapWasmSafe(vnm1Bytes: ByteArray, pkBytes: ByteArray): Int {
+        if (!isNativeLoaded) return -1
+        if (pkBytes.size != 32 || vnm1Bytes.size < 48 + 8 + 48 + 17088) return -9
+        return nativeHotSwapWasmModule(vnm1Bytes, pkBytes)
+    }
+
+    fun evalWasmFilterSafe(icTemp: Float, speedPxMs: Float, maxPts: Int): Float {
+        if (!isNativeLoaded) return 1.0f
+        return nativeEvalWasmFilter(icTemp, speedPxMs, maxPts)
+    }
+
+    @Synchronized
+    fun getWasmTelemetry(): WasmTelemetry {
+        if (!isNativeLoaded) return WasmTelemetry()
+        nativeGetWasmTelemetry(reusableWasmBuf)
+        return WasmTelemetry(
+            activeVersion = reusableWasmBuf[0].toInt(),
+            swapCount = reusableWasmBuf[1],
+            rejectCount = reusableWasmBuf[2],
+            fuelTrips = reusableWasmBuf[3],
+            totalCalls = reusableWasmBuf[4],
+            hashPrefixHex = java.lang.Long.toHexString(reusableWasmBuf[5]).padStart(16, '0'),
+        )
+    }
 
     fun initSafe(
         profile: Int,
@@ -292,4 +327,7 @@ object NativeTactileEngine {
     ): Boolean
 
     private external fun nativeGetTelemetry(outTelemetry: FloatArray)
+    private external fun nativeHotSwapWasmModule(vnm1Bytes: ByteArray, pkBytes: ByteArray): Int
+    private external fun nativeEvalWasmFilter(icTemp: Float, speedPxMs: Float, maxPts: Int): Float
+    private external fun nativeGetWasmTelemetry(out6: LongArray)
 }

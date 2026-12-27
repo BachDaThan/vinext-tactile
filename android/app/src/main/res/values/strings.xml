@@ -15,6 +15,7 @@
     <string name="reset_safety">Khôi phục an toàn (Reset Watchdog)</string>
     <string name="install_plugin_btn">Cài đặt Guard Plugin (Xả tụ sâu &amp; Phím cứng)</string>
     <string name="check_ota_btn">Kiểm tra cập nhật (SLH-DSA)</string>
+    <string name="hot_swap_wasm_btn">Cập nhật nóng quy tắc (.wasm)</string>
 
     <string name="tuning_section_filters">Lõi Lọc Cảm Ứng (C11 Zero-Alloc v2.0)</string>
     <string name="switch_one_euro">Lọc rung 1€ Filter &amp; Dự đoán quỹ đạo</string>
