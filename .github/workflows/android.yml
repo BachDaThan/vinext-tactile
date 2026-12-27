@@ -60,7 +60,7 @@ jobs:
         shell: bash
         run: |
           if [ -f /tmp/tier2.log ]; then
-            grep -E "e: |ERROR:|FAILED|FAILURE:|Caused by:|Cannot find source|Could not resolve|Unresolved" /tmp/tier2.log | head -n 10 | while IFS= read -r line; do
+            grep -E "Exception|Error:|Caused by:|e: |Cannot find source|Could not resolve" /tmp/tier2.log | head -n 10 | while IFS= read -r line; do
               echo "::error::[Tier2] $line"
             done
           fi
@@ -119,7 +119,7 @@ jobs:
         shell: bash
         run: |
           if [ -f /tmp/tier3.log ]; then
-            grep -E "e: |ERROR:|FAILED|FAILURE:|Caused by:|Cannot find source|Could not resolve|Unresolved|AssertionError" /tmp/tier3.log | head -n 10 | while IFS= read -r line; do
+            grep -E "Exception|Error:|Caused by:|e: |AssertionError|FAILURES|INSTRUMENTATION_FAILED" /tmp/tier3.log | head -n 10 | while IFS= read -r line; do
               echo "::error::[Tier3] $line"
             done
           fi

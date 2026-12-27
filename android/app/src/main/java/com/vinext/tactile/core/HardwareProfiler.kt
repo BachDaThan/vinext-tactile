@@ -2,8 +2,10 @@ package com.vinext.tactile.core
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.util.DisplayMetrics
+import android.view.Display
 import android.view.WindowManager
 
 data class HardwareReport(
@@ -31,11 +33,13 @@ data class HardwareReport(
 /**
  * Scans display specs, Android API level (26..36), battery thermal telemetry,
  * and classifies <=5-point replacement panels vs 10-point / high-Hz OEM panels.
+ *
+ * Safe to call with Application, Service, or Activity contexts across API 26–36.
  */
 object HardwareProfiler {
 
     fun classifyPanel(maxPointers: Int, refreshHz: Float): Int {
-        return if (maxPointers <= 5 || refreshHz <= 62f && maxPointers < 10) {
+        return if (maxPointers <= 5 || (refreshHz <= 62f && maxPointers < 10)) {
             NativeTactileEngine.PROFILE_REPLACEMENT_5PT
         } else {
             NativeTactileEngine.PROFILE_OEM_10PT
@@ -44,23 +48,39 @@ object HardwareProfiler {
 
     @Suppress("DEPRECATION")
     fun scan(context: Context, probedMaxPointers: Int = -1): HardwareReport {
-        val metrics = DisplayMetrics()
-        val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        val dm = context.resources.displayMetrics
+        var width = if (dm.widthPixels > 0) dm.widthPixels else 1080
+        var height = if (dm.heightPixels > 0) dm.heightPixels else 2400
         var refreshHz = 60f
 
-        if (wm != null) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val bounds = wm.currentWindowMetrics.bounds
-                metrics.widthPixels = bounds.width()
-                metrics.heightPixels = bounds.height()
-                refreshHz = context.display?.refreshRate ?: wm.defaultDisplay?.refreshRate ?: 60f
-            } else {
-                wm.defaultDisplay?.getRealMetrics(metrics)
-                refreshHz = wm.defaultDisplay?.refreshRate ?: 60f
+        val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        val displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+        val defaultDisplay = runCatching {
+            displayManager?.getDisplay(Display.DEFAULT_DISPLAY) ?: wm?.defaultDisplay
+        }.getOrNull()
+
+        if (defaultDisplay != null) {
+            refreshHz = runCatching { defaultDisplay.refreshRate }.getOrDefault(60f)
+            val realMetrics = DisplayMetrics()
+            val gotMetrics = runCatching {
+                defaultDisplay.getRealMetrics(realMetrics)
+                realMetrics.widthPixels > 0 && realMetrics.heightPixels > 0
+            }.getOrDefault(false)
+            if (gotMetrics) {
+                width = realMetrics.widthPixels
+                height = realMetrics.heightPixels
             }
         }
-        val width = if (metrics.widthPixels > 0) metrics.widthPixels else 1080
-        val height = if (metrics.heightPixels > 0) metrics.heightPixels else 2400
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && wm != null) {
+            runCatching {
+                val bounds = wm.maximumWindowMetrics.bounds
+                if (bounds.width() > 0 && bounds.height() > 0) {
+                    width = bounds.width()
+                    height = bounds.height()
+                }
+            }
+        }
 
         val pm = context.packageManager
         val hasDistinct = pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_DISTINCT)

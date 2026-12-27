@@ -21,9 +21,16 @@ object ThermalTelemetry {
         val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || plugged != 0
 
         val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
-        val rawCurrentUa = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) ?: 0
-        // Some OEMs return mA instead of uA; normalize safely.
-        val currentMa = if (kotlin.math.abs(rawCurrentUa) > 15000) rawCurrentUa / 1000f else rawCurrentUa.toFloat()
+        val rawCurrentUa = runCatching {
+            bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) ?: 0
+        }.getOrDefault(0)
+        // Guard Int.MIN_VALUE sentinel returned by some OEMs/emulators
+        val currentMa = if (rawCurrentUa == Int.MIN_VALUE) {
+            0f
+        } else {
+            val rawLong = rawCurrentUa.toLong()
+            if (kotlin.math.abs(rawLong) > 15_000L) (rawLong / 1000f) else rawLong.toFloat()
+        }
 
         return ThermalReading(
             tempC = (rawTemp / 10f).coerceIn(-10f, 75f),
