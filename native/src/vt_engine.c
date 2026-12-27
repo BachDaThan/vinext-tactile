@@ -203,10 +203,22 @@ void vt_engine_process_touch_vsync(
         }
     }
     if (eng->cfg.features & VT_FEAT_HEAT_HYST) {
-        heat_engaged = vt_heat_hyst_update(&eng->heat_hyst, eng->pino.ic_temp_c);
+        float eff_temp = (eng->pino.battery_temp_c > eng->pino.ic_temp_c)
+            ? eng->pino.battery_temp_c
+            : eng->pino.ic_temp_c;
+        heat_engaged = vt_heat_hyst_update(&eng->heat_hyst, eff_temp);
+        float preheat = vt_heat_hyst_preheat_tighten(&eng->heat_hyst, eff_temp, eng->cfg.max_pointers);
+        if (preheat > tighten) {
+            tighten = preheat;
+        }
+        if (eff_temp >= VT_HEAT_PREHEAT_C) {
+            out->flags |= VT_OUT_FLAG_THERMAL_THROTTLE;
+        }
         if (heat_engaged) {
             out->flags |= VT_OUT_FLAG_HEAT_HYST_ENGAGED;
-            if (tighten < 0.55f) tighten = 0.55f;
+            if (vt_heat_hyst_should_auto_flush(&eng->heat_hyst, ev->timestamp_us / 1000ULL, VT_AUTO_FLUSH_COOLDOWN_MS)) {
+                out->flags |= VT_OUT_FLAG_FLUSH_RECOMMENDED;
+            }
         }
     }
     out->ic_temp_c = eng->pino.ic_temp_c;
@@ -267,7 +279,8 @@ void vt_engine_process_touch_vsync(
     if (eng->cfg.features & VT_FEAT_MEZO_TUNE) {
         eng->lif_fifo.tau_ms = eng->mezo.tau_ms;
         vt_mezo_tick(&eng->mezo, ev->timestamp_us, eng->lif_fifo.buffer_pressure, heat_engaged);
-        if (eng->mezo.flush_recommended) {
+        if (eng->mezo.flush_recommended &&
+            vt_heat_hyst_should_auto_flush(&eng->heat_hyst, ev->timestamp_us / 1000ULL, VT_AUTO_FLUSH_COOLDOWN_MS)) {
             out->flags |= VT_OUT_FLAG_FLUSH_RECOMMENDED;
         }
     }
@@ -418,7 +431,8 @@ void vt_engine_update_thermal(
     }
     vt_pino_thermal_update(&eng->pino, now_us, battery_temp_c, current_ma, charging ? 1u : 0u);
     if (eng->cfg.features & VT_FEAT_HEAT_HYST) {
-        vt_heat_hyst_update(&eng->heat_hyst, eng->pino.ic_temp_c);
+        float eff_temp = (battery_temp_c > eng->pino.ic_temp_c) ? battery_temp_c : eng->pino.ic_temp_c;
+        vt_heat_hyst_update(&eng->heat_hyst, eff_temp);
     }
     if (eng->cfg.features & VT_FEAT_DBSCAN) {
         vt_dbscan_recluster(&eng->dbscan, eng->pino.ic_temp_c, eng->lif_fifo.buffer_pressure);
