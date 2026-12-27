@@ -51,7 +51,19 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
       - name: Run Robolectric unit tests (API 26, 30, 34, 35)
-        run: gradle -p android :app:testDebugUnitTest --no-daemon
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle -p android :app:testDebugUnitTest --no-daemon --stacktrace 2>&1 | tee /tmp/tier2.log
+      - name: Annotate Tier 2 failure summary
+        if: failure()
+        shell: bash
+        run: |
+          if [ -f /tmp/tier2.log ]; then
+            grep -E "e: |ERROR:|FAILED|FAILURE:|Caused by:|Cannot find source|Could not resolve|Unresolved" /tmp/tier2.log | head -n 10 | while IFS= read -r line; do
+              echo "::error::[Tier2] $line"
+            done
+          fi
 
   tier3-kvm-emulator:
     name: "Tier 3: Real Android KVM Emulator Tests"
@@ -100,8 +112,17 @@ jobs:
           disable-animations: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
-            gradle -p android :app:connectedDebugAndroidTest --no-daemon
-            bash scripts/uinput_touch_injector.sh
+            bash -eo pipefail -c 'gradle -p android :app:connectedDebugAndroidTest --no-daemon --stacktrace 2>&1 | tee /tmp/tier3.log'
+            bash -eo pipefail -c 'bash scripts/uinput_touch_injector.sh 2>&1 | tee -a /tmp/tier3.log'
+      - name: Annotate Tier 3 failure summary
+        if: failure()
+        shell: bash
+        run: |
+          if [ -f /tmp/tier3.log ]; then
+            grep -E "e: |ERROR:|FAILED|FAILURE:|Caused by:|Cannot find source|Could not resolve|Unresolved|AssertionError" /tmp/tier3.log | head -n 10 | while IFS= read -r line; do
+              echo "::error::[Tier3] $line"
+            done
+          fi
 
   release-apk:
     name: "Sign PKCS12 Release APK & Publish GitHub Release"

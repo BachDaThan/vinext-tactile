@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22.1)
 project(vinext_tactile LANGUAGES C CXX)
 
-set(VT_NATIVE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../native")
+set(VT_NATIVE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../native")
 
 add_library(
     vinext_tactile

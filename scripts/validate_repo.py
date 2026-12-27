@@ -102,10 +102,26 @@ def check_workflow_yaml():
         ERRORS.append(f"Invalid YAML in android.yml: {exc}")
 
 
+def check_cmake_native_path():
+    cmake_file = ROOT / "android/app/src/main/cpp/CMakeLists.txt"
+    txt = cmake_file.read_text(encoding="utf-8")
+    m = re.search(r'set\(VT_NATIVE_DIR\s+"\$\{CMAKE_CURRENT_SOURCE_DIR\}/([^"]+)"\)', txt)
+    if not m:
+        ERRORS.append("Missing VT_NATIVE_DIR definition in CMakeLists.txt")
+        return
+    resolved = (cmake_file.parent / m.group(1)).resolve()
+    engine_c = resolved / "src/vt_engine.c"
+    if not engine_c.is_file():
+        ERRORS.append(f"CMake VT_NATIVE_DIR resolves to {resolved}, missing {engine_c}")
+    else:
+        print(f"  [cmake] VT_NATIVE_DIR verified -> {resolved.relative_to(ROOT)}")
+
+
 def main():
     check_xml_files()
     check_svg()
     check_jni_parity()
+    check_cmake_native_path()
     check_anti_cheat()
     check_required_docs()
     check_workflow_yaml()
