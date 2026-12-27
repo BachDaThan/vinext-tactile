@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="ViNext Tactile Logo">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B1120"/>
+      <stop offset="100%" stop-color="#1E293B"/>
+    </linearGradient>
+    <radialGradient id="glowGrad" cx="50%" cy="50%" r="48%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.34"/>
+      <stop offset="65%" stop-color="#0EA5E9" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#0B1120" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="pulseGrad" x1="0%" y1="50%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#0EA5E9" stop-opacity="0.25"/>
+      <stop offset="28%" stop-color="#38BDF8" stop-opacity="1"/>
+      <stop offset="50%" stop-color="#E0F2FE" stop-opacity="1"/>
+      <stop offset="72%" stop-color="#38BDF8" stop-opacity="1"/>
+      <stop offset="100%" stop-color="#0EA5E9" stop-opacity="0.25"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="0" y="0" width="256" height="256" rx="56" fill="url(#bgGrad)"/>
+  <circle cx="128" cy="128" r="108" fill="url(#glowGrad)"/>
+
+  <!-- Concentric tactile ripples -->
+  <circle cx="128" cy="128" r="84" fill="none" stroke="#38BDF8" stroke-width="3" stroke-opacity="0.28"/>
+  <circle cx="128" cy="128" r="62" fill="none" stroke="#38BDF8" stroke-width="4.5" stroke-opacity="0.52"/>
+  <circle cx="128" cy="128" r="40" fill="none" stroke="#38BDF8" stroke-width="6" stroke-opacity="0.82"/>
+
+  <!-- Subtle corner reticle ticks -->
+  <path d="M56 76 V56 H76 M180 56 H200 V76 M200 180 V200 H180 M76 200 H56 V180"
+        fill="none" stroke="#38BDF8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.35"/>
+
+  <!-- Clean centered tactile pulse line -->
+  <path d="M40 128 H84 L96 128 L108 106 L122 152 L134 94 L148 144 L158 128 H216"
+        fill="none" stroke="url(#pulseGrad)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Glowing center node -->
+  <circle cx="128" cy="128" r="10" fill="#0B1120" stroke="#7DD3FC" stroke-width="4"/>
+  <circle cx="128" cy="128" r="4.5" fill="#E0F2FE"/>
+</svg>

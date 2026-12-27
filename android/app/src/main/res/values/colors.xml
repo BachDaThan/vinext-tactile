@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="vt_primary">#0284C7</color>
+    <color name="vt_on_primary">#FFFFFF</color>
+    <color name="vt_primary_container">#E0F2FE</color>
+    <color name="vt_on_primary_container">#082F49</color>
+    <color name="vt_secondary">#334155</color>
+    <color name="vt_surface">#F8FAFC</color>
+    <color name="vt_surface_card">#FFFFFF</color>
+    <color name="vt_on_surface">#0F172A</color>
+    <color name="vt_on_surface_variant">#475569</color>
+    <color name="vt_background">#F1F5F9</color>
+    <color name="vt_stroke">#CBD5E1</color>
+
+    <color name="vt_status_ok">#10B981</color>
+    <color name="vt_status_warn">#F59E0B</color>
+    <color name="vt_status_danger">#EF4444</color>
+    <color name="vt_accent_glow">#38BDF8</color>
+</resources>

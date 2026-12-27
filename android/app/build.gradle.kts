@@ -1,0 +1,153 @@
+import java.io.File
+import java.util.Base64
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+val releaseSigningDir = layout.buildDirectory.dir("signing").get().asFile
+
+android {
+    namespace = "com.vinext.tactile"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "com.vinext.tactile"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 1
+        versionName = "1.0.0"
+
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+        }
+
+        externalNativeBuild {
+            cmake {
+                arguments += listOf("-DANDROID_STL=none")
+                cFlags += listOf("-std=c11", "-O3", "-Wall", "-Wextra")
+                cppFlags += listOf("-std=c++17", "-O3", "-fno-exceptions", "-fno-rtti")
+            }
+        }
+    }
+
+    // Release signing from environment variables (CI/CD & local release builds).
+    // JDK 17+ PKCS12 requires identical storePassword and keyPassword.
+    val envKeystoreBase64: String? = System.getenv("KEYSTORE_BASE64")
+        ?.replace("\\s+".toRegex(), "")
+        ?.takeIf { it.isNotEmpty() }
+    val envStorePassword: String? = System.getenv("KEYSTORE_PASSWORD")
+        ?.trimEnd('\r', '\n')
+        ?.takeIf { it.isNotEmpty() }
+    val envKeyAlias: String? = System.getenv("KEY_ALIAS")
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+    val envKeyPassword: String? = System.getenv("KEY_PASSWORD")
+        ?.trimEnd('\r', '\n')
+        ?.takeIf { it.isNotEmpty() }
+
+    val releaseSigningConfig = if (envKeystoreBase64 != null && envStorePassword != null && envKeyAlias != null) {
+        val keystoreFile = File(releaseSigningDir, "release.jks")
+        val decodedBytes = Base64.getDecoder().decode(envKeystoreBase64)
+        releaseSigningDir.mkdirs()
+        if (!keystoreFile.exists() || !keystoreFile.readBytes().contentEquals(decodedBytes)) {
+            keystoreFile.writeBytes(decodedBytes)
+        }
+        signingConfigs.create("release") {
+            storeFile = keystoreFile
+            storeType = "PKCS12"
+            storePassword = envStorePassword
+            keyAlias = envKeyAlias
+            keyPassword = envKeyPassword ?: envStorePassword
+        }
+    } else {
+        null
+    }
+
+    buildTypes {
+        debug {
+            isMinifyEnabled = false
+        }
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            releaseSigningConfig?.let { signingConfig = it }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
+    }
+
+    buildFeatures {
+        viewBinding = false
+        buildConfig = true
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all {
+                it.jvmArgs("-noverify")
+            }
+        }
+    }
+
+    lint {
+        abortOnError = false
+        checkOnly += listOf("NewApi", "InlinedApi")
+    }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("com.google.android.material:material:1.12.0")
+    implementation("androidx.constraintlayout:constraintlayout:2.2.0")
+    implementation("androidx.recyclerview:recyclerview:1.3.2")
+    implementation("androidx.fragment:fragment-ktx:1.8.5")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    implementation("androidx.input:input-motionprediction:1.0.0-beta04")
+
+    // Tier 2: Multi-SDK Robolectric unit tests (API 26..36)
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.test:core:1.6.1")
+    testImplementation("androidx.test.ext:junit:1.2.1")
+
+    // Tier 3: Real Android KVM emulator instrumented tests
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:rules:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+}
+
+tasks.withType<Test>().configureEach {
+    testLogging {
+        events("started", "skipped", "failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
+}
