@@ -18,6 +18,7 @@ add_library(
     "${VT_NATIVE_DIR}/src/vt_heat_hyst.c"
     "${VT_NATIVE_DIR}/src/vt_engine.c"
     "${VT_NATIVE_DIR}/src/vt_pq_verify.c"
+    "${VT_NATIVE_DIR}/src/vt_wasm_vm.c"
 )
 
 target_include_directories(

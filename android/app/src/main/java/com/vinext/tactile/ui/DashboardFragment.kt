@@ -17,9 +17,11 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.vinext.tactile.R
 import com.vinext.tactile.ViNextTactileApp
+import com.vinext.tactile.core.ContextModeSwitcher
 import com.vinext.tactile.core.HardwareProfiler
 import com.vinext.tactile.core.NativeTactileEngine
 import com.vinext.tactile.core.OtaUpdateChecker
+import com.vinext.tactile.core.OtaUpdateManager
 import com.vinext.tactile.core.SubstrateBridgeClient
 import com.vinext.tactile.core.ThermalTelemetry
 import com.vinext.tactile.core.ZeroShizukuFlushCoordinator
@@ -34,6 +36,8 @@ class DashboardFragment : Fragment() {
     private lateinit var tvMezo: TextView
     private lateinit var tvBadge: TextView
     private lateinit var tvPluginStatus: TextView
+    private lateinit var tvContextMode: TextView
+    private lateinit var tvWasmStatus: TextView
     private lateinit var btnInstallPlugin: MaterialButton
     private lateinit var btnResetSafety: MaterialButton
     private lateinit var rvGames: RecyclerView
@@ -62,7 +66,19 @@ class DashboardFragment : Fragment() {
         tvMezo = view.findViewById(R.id.tv_mezo_telemetry)
         tvBadge = view.findViewById(R.id.tv_profile_badge)
         tvPluginStatus = view.findViewById(R.id.tv_plugin_status)
+        tvContextMode = view.findViewById(R.id.tv_context_mode)
+        tvWasmStatus = view.findViewById(R.id.tv_wasm_status)
         btnInstallPlugin = view.findViewById(R.id.btn_install_plugin)
+
+        OtaUpdateManager.loadBundledRules(requireContext())
+        view.findViewById<MaterialButton>(R.id.btn_hot_swap_wasm).setOnClickListener {
+            Toast.makeText(requireContext(), "Đang tải & xác minh chữ ký hậu lượng tử .vnm1...", Toast.LENGTH_SHORT).show()
+            OtaUpdateManager.checkAndHotSwapRemote(requireContext()) { res ->
+                val ctx = context ?: return@checkAndHotSwapRemote
+                Toast.makeText(ctx, res.message, Toast.LENGTH_LONG).show()
+                refreshTelemetry()
+            }
+        }
         btnResetSafety = view.findViewById(R.id.btn_reset_safety)
         rvGames = view.findViewById(R.id.rv_games)
 
@@ -269,6 +285,21 @@ class DashboardFragment : Fragment() {
             snap.mezoUpdates,
             hystLabel,
         )
+
+        val modePolicy = ContextModeSwitcher.resolve(
+            screenOn = !snap.zeroDrain,
+            foregroundPackage = null,
+            allowlist = cfg.autoActivatePackages,
+            userFeaturesMask = cfg.featuresMask,
+        )
+        tvContextMode.text = "Ngữ cảnh: ${modePolicy.mode.labelVi}"
+        val wt = NativeTactileEngine.getWasmTelemetry()
+        val mult = NativeTactileEngine.evalWasmFilterSafe(icTemp, 0.8f, if (snap.stateSizeBytes > 0) 5 else 10)
+        tvWasmStatus.text = if (wt.activeVersion > 0) {
+            "bo_loc_cam_ung.vn v${wt.activeVersion} · hash ${wt.hashPrefixHex.take(8)} · hệ số=${String.format("%.2f", mult)} · swap=${wt.swapCount} · reject=${wt.rejectCount} · fuelTrap=${wt.fuelTrips}"
+        } else {
+            "bo_loc_cam_ung.vn · Chưa nạp Wasm (JVM hoặc đang dùng lõi C11 dự phòng)"
+        }
     }
 
     private class GameListAdapter(

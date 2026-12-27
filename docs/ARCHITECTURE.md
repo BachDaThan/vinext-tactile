@@ -35,4 +35,26 @@ Cả hai APK được ký bằng **cùng một khóa PKCS12 JDK 17** trong CI (`
 
 1. **Safe-Null Kernel InputDispatcher Flush**: gửi broadcast khóa chữ ký sang Guard Plugin → bắn `dispatchGesture()` `0px / 1ms` tại `(width - 1, height / 2)`.
 2. **33ms OLED Polarity Inversion**: `PolarityInversionOverlay` chớp khung `#000000` (`16ms`) rồi `#FFFFFF` (`17ms`).
-3. **Rollback + MeZO + HeatGuard**: xả trạng thái lõi C11, cập nhật tham số `MeZO`, và kiểm tra ngưỡng trễ `38.5°C/36.5°C`.
+## 4. Giai đoạn 3 — Máy ảo WebAssembly 1.0 `0-libc` (`vt_wasm_vm.c`) & Hot-Swap `VNM1`
+
+```
+vinext_dsl/*.vn ──► scripts/compile_vn_wasm.py ──► tactile_rules.wasm (309 B, 0 imports)
+                                                        │
+                                                        ▼ (pq_sign_tool: VNM1 48B + VNVC + SLH-DSA-SHAKE-128f)
+                                               tactile_rules.wasm.vnm1 (17,519 B)
+                                                        │
+                        ┌───────────────────────────────┴───────────────────────────────┐
+                        ▼                                                               ▼
+            Bundled APK assets/                                         GitHub Releases OTA (~17 KB)
+                        └───────────────────────► vt_wasm_hotswap_vnm1 ◄────────────────┘
+                                                    • NIST FIPS 202 SHA3-256
+                                                    • FIPS 205 SLH-DSA-SHAKE-128f CT
+                                                    • Atomic Double-Buffer (readers[2])
+                                                    • Instruction Fuel Guard (<= 512 steps)
+```
+
+- Thời gian thực thi thực đo (sandbox): **`203.2 ns/call`** (`0.203 µs/call`).
+- Ngắt vòng lặp vô tận (`BS-8b`): `513 steps` / **`2.88 µs`**, fail-closed về công thức C11 gốc.
+- Chuyển đổi nguyên tử giữa bão chạm (`BS-9`): `50,000` lượt đọc + `3,364` lượt hoán đổi đồng thời, **`0` rơi sự kiện / `0` corrupt**.
+- `ContextModeSwitcher`: 3 chế độ (`RANKED_GAME`, `DAILY_READING`, `HIBERNATE_AUDIO`).
+

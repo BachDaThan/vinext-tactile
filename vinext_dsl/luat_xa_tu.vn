@@ -1,0 +1,27 @@
+// ViNext Tactile v2.1.0 — Luật xả tụ sinh học tự động viết bằng ngôn ngữ ViNext (.vn)
+// @require noise_score >= 0.0 && noise_score <= 10.0
+// @require ic_temp >= 0.0 && ic_temp <= 85.0
+// @require pickup_flag >= 0 && pickup_flag <= 1
+// @ensure ket_qua == 0 || ket_qua == 1
+
+hàm co_nen_xa_tu(noise_score: f32, ic_temp: f32, pickup_flag: i32) -> i32 {
+    biến kich_hoat = 0;
+
+    // Ưu tiên xả tụ ngay khi vừa nhấc máy khỏi bàn sau giai đoạn AFK
+    nếu (pickup_flag == 1) {
+        kich_hoat = 1;
+    } ngược_lại {
+        // Quá tải xung nhiễu kết hợp nhiệt IC vượt ngưỡng HeatGuard 38.5°C
+        nếu (ic_temp >= 38.5) {
+            nếu (noise_score >= 0.65) {
+                kich_hoat = 1;
+            }
+        } ngược_lại {
+            nếu (noise_score >= 0.88) {
+                kich_hoat = 1;
+            }
+        }
+    }
+
+    trả_về kich_hoat;
+}

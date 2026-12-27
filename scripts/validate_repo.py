@@ -80,12 +80,12 @@ def check_split_substrate():
 
     cg = core_gradle.read_text(encoding="utf-8")
     pg = plugin_gradle.read_text(encoding="utf-8")
-    if 'versionCode = 3' not in cg or 'versionName = "2.0.0"' not in cg:
-        ERRORS.append("Core build.gradle.kts must declare versionCode = 3 and versionName = \"2.0.0\"")
-    if 'versionCode = 3' not in pg or 'versionName = "2.0.0"' not in pg:
-        ERRORS.append("Plugin build.gradle.kts must declare versionCode = 3 and versionName = \"2.0.0\"")
+    if 'versionCode = 4' not in cg or 'versionName = "2.1.0"' not in cg:
+        ERRORS.append("Core build.gradle.kts must declare versionCode = 4 and versionName = \"2.1.0\"")
+    if 'versionCode = 4' not in pg or 'versionName = "2.1.0"' not in pg:
+        ERRORS.append("Plugin build.gradle.kts must declare versionCode = 4 and versionName = \"2.1.0\"")
 
-    print("  [substrate] Split-Substrate Play Protect invariants verified (Core=0 A11y, Plugin=canRetrieveWindowContent=false, signature IPC, v2.0.0/vc3)")
+    print("  [substrate] Split-Substrate Play Protect invariants verified (Core=0 A11y, Plugin=canRetrieveWindowContent=false, signature IPC, v2.1.0/vc4)")
 
 
 def check_anti_cheat():
@@ -116,7 +116,7 @@ def check_cmake_native_path():
     required_c = [
         "vt_one_euro.c", "vt_lif_fifo.c", "vt_pino_thermal.c", "vt_dbscan_policy.c",
         "vt_safety.c", "vt_afk_guard.c", "vt_ghost_mirror.c", "vt_mezo.c",
-        "vt_heat_hyst.c", "vt_engine.c", "vt_pq_verify.c",
+        "vt_heat_hyst.c", "vt_engine.c", "vt_pq_verify.c", "vt_wasm_vm.c",
     ]
     for name in required_c:
         p = resolved / "src" / name
@@ -124,7 +124,7 @@ def check_cmake_native_path():
             ERRORS.append(f"Missing C11 source: {p}")
         elif name not in txt:
             ERRORS.append(f"C11 source not listed in CMakeLists.txt: {name}")
-    print(f"  [cmake] VT_NATIVE_DIR verified ({len(required_c)}/11 C11 sources) -> {resolved.relative_to(ROOT)}")
+    print(f"  [cmake] VT_NATIVE_DIR verified ({len(required_c)}/12 C11 sources) -> {resolved.relative_to(ROOT)}")
 
 
 def check_required_docs():
@@ -137,6 +137,11 @@ def check_required_docs():
         "android/app/build.gradle.kts",
         "android/plugin/build.gradle.kts",
         "scripts/pq_sign_tool.c",
+        "scripts/compile_vn_wasm.py",
+        "vinext_dsl/bo_loc_cam_ung.vn",
+        "vinext_dsl/luat_xa_tu.vn",
+        "android/app/src/main/assets/tactile_rules.wasm.vnm1",
+        "android/app/src/main/assets/tactile_rules.slhdsa.pub",
     ]
     for rel in required:
         if not (ROOT / rel).is_file():

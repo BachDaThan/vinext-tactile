@@ -114,5 +114,20 @@ class TactileInstrumentedTest {
         NativeTactileEngine.notifyManualDischargeSafe(imuT + 100_000L)
         val snapAfter = NativeTactileEngine.getTelemetrySnapshot()
         assertTrue("MeZO should record manual discharge tuning", snapAfter.mezoUpdates > snapBefore.mezoUpdates)
+
+        // v2.1.0 WebAssembly 1.0 0-libc Hot-Swap & PQ VNM1 fail-closed test on real KVM emulator
+        val vnm1 = ctx.assets.open("tactile_rules.wasm.vnm1").use { it.readBytes() }
+        val pubHex = ctx.assets.open("tactile_rules.slhdsa.pub").bufferedReader().use { it.readText() }
+        val pk = com.vinext.tactile.core.OtaUpdateManager.parseHexKey(pubHex)!!
+        assertEquals("Bundled PQ VNM1 hot-swap must succeed", 0, NativeTactileEngine.hotSwapWasmSafe(vnm1, pk))
+        assertEquals(210, NativeTactileEngine.getWasmTelemetry().activeVersion)
+        val hotMult = NativeTactileEngine.evalWasmFilterSafe(40.0f, 0.5f, 5)
+        assertTrue("Expected adaptive filter multiplier ~1.50, got $hotMult", hotMult in 1.45f..1.55f)
+
+        // Flip 1 bit in SLH-DSA signature -> MUST reject fail-closed & keep v210 active
+        val bad = vnm1.copyOf()
+        bad[bad.size - 12] = (bad[bad.size - 12].toInt() xor 1).toByte()
+        assertTrue("Tampered VNM1 must fail closed", NativeTactileEngine.hotSwapWasmSafe(bad, pk) != 0)
+        assertEquals(210, NativeTactileEngine.getWasmTelemetry().activeVersion)
     }
 }

@@ -2,10 +2,10 @@
   <img src="logo.svg" width="112" height="112" alt="ViNext Tactile Logo" />
 </p>
 
-<h1 align="center">ViNext Tactile v2.0.0</h1>
+<h1 align="center">ViNext Tactile v2.1.0</h1>
 
 <p align="center">
-  <strong>Lá chắn cảm ứng Zero-Root · Kiến trúc Split-Substrate sạch Play Protect · Xả tụ 3 tầng Zero-Shizuku · Lõi C11 Chrono-Phase (&lt; 0.15 µs) · Xác thực OTA hậu lượng tử SLH-DSA-SHAKE-128f</strong>
+  <strong>Lá chắn cảm ứng Zero-Root · Split-Substrate sạch Play Protect · Lõi ngôn ngữ tiếng Việt ViNext (.vn → WebAssembly 1.0 0-libc Hot-Swap) · Xác thực hậu lượng tử SLH-DSA-SHAKE-128f</strong>
 </p>
 
 <p align="center">
@@ -18,7 +18,18 @@
 
 ---
 
-## Tổng quan nâng cấp v2.0.0 (`versionCode = 3`)
+## Nâng cấp Giai đoạn 3 — `ViNext Tactile v2.1.0` (`versionCode = 4`)
+
+6. **Ngôn ngữ tiếng Việt `ViNext` (`.vn`) → WebAssembly 1.0 `0-libc` Hot-Swap Micro-Kernel**
+   - `vinext_dsl/bo_loc_cam_ung.vn` & `vinext_dsl/luat_xa_tu.vn`: viết quy tắc cảm ứng & luật xả tụ bằng tiếng Việt chuẩn `ViNext` kèm 8 hợp đồng `@require` / `@ensure`.
+   - `scripts/compile_vn_wasm.py`: biên dịch thuần Python stdlib sang **`tactile_rules.wasm` (`309 B`, `0 import`, `3 export`)**, đóng gói header **`VNM1 48 B`** + chữ ký hậu lượng tử **`SLH-DSA-SHAKE-128f`** (`tactile_rules.wasm.vnm1`, `17,519 B`).
+   - `native/src/vt_wasm_vm.c`: máy ảo WebAssembly 1.0 `0-libc` C11 thuần (**`0 malloc`**, **`0 stdlib.h`**), giới hạn **`Instruction Fuel Guard = 512 bước`**, nạp nóng nguyên tử **2 vùng đệm (`slots[2]`) + atomic reader refcount (`BS-9`: 50,000 reads / 3,364 swaps, `0` lỗi)**.
+   - **`ContextModeSwitcher.kt`**: tự chuyển đổi 3 ngữ cảnh (*Leo Rank* / *Lướt Web - Đọc Truyện* / *Ngủ Đông `SCREEN_OFF` 0% CPU*).
+   - **`OtaUpdateManager.kt`**: tải & nạp nóng `tactile_rules.wasm.vnm1` từ GitHub Releases mà không cần cài lại APK.
+
+---
+
+## Tổng quan nền tảng v2.0.0 (được bảo toàn 100%)
 
 1. **Split-Substrate (Play Protect Enhanced Fraud Protection Clean)**
    - **`ViNext-Tactile-Core-release.apk`** (`com.vinext.tactile`): **KHÔNG chứa `BIND_ACCESSIBILITY_SERVICE`** — cài đặt và cập nhật OTA 1 chạm trơn tru. Chứa UI Material 3, lõi C11 `libvinext_tactile.so`, `HardwareProfiler`, App Picker tìm kiếm không dấu, `OtaUpdateChecker` hậu lượng tử, và overlay đảo cực 33ms.

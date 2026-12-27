@@ -272,44 +272,54 @@ jobs:
               || { echo "::error::Signing certificate mismatch between Core and GuardPlugin!"; exit 1; }
           fi
 
-      - name: Generate & Verify Post-Quantum SLH-DSA-SHAKE-128f VNVC Certificates
+      - name: Generate & Verify Post-Quantum SLH-DSA-SHAKE-128f VNVC & VNM1 Wasm Capsules
         run: |
           set -euo pipefail
           make pq-tool
           SEED_HEX="$(openssl rand -hex 48)"
           echo "::add-mask::$SEED_HEX"
-          echo "ViNext-Tactile v2.0.0 commit=${{ github.sha }}" > /tmp/pq_proof.txt
-          ./native/bin/pq_sign_tool sign "$SEED_HEX" ViNext-Tactile-Core-release.apk /tmp/pq_proof.txt ViNext-Tactile-Core-release.apk.vnvc ViNext-Tactile-v2.0.slhdsa.pub
+          echo "ViNext-Tactile v2.1.0 commit=${{ github.sha }}" > /tmp/pq_proof.txt
+          ./native/bin/pq_sign_tool sign "$SEED_HEX" ViNext-Tactile-Core-release.apk /tmp/pq_proof.txt ViNext-Tactile-Core-release.apk.vnvc ViNext-Tactile-v2.1.slhdsa.pub
           ./native/bin/pq_sign_tool sign "$SEED_HEX" ViNext-Tactile-GuardPlugin-release.apk /tmp/pq_proof.txt ViNext-Tactile-GuardPlugin-release.apk.vnvc /tmp/pq_plugin.pub
-          PK_HEX="$(tr -d '[:space:]' < ViNext-Tactile-v2.0.slhdsa.pub)"
+          PK_HEX="$(tr -d '[:space:]' < ViNext-Tactile-v2.1.slhdsa.pub)"
           ./native/bin/pq_sign_tool verify "$PK_HEX" ViNext-Tactile-Core-release.apk ViNext-Tactile-Core-release.apk.vnvc
           ./native/bin/pq_sign_tool verify "$PK_HEX" ViNext-Tactile-GuardPlugin-release.apk ViNext-Tactile-GuardPlugin-release.apk.vnvc
+          python3 scripts/compile_vn_wasm.py \
+            --out tactile_rules.wasm \
+            --sign-vnm1 tactile_rules.wasm.vnm1 \
+            --out-pub tactile_rules.slhdsa.pub \
+            --pq-tool ./native/bin/pq_sign_tool \
+            --seed-hex "$SEED_HEX" \
+            --rules-version 210
+          cp tactile_rules.wasm tactile_rules.wasm.vnm1 tactile_rules.slhdsa.pub android/app/src/main/assets/
           rm -f /tmp/pq_proof.txt /tmp/pq_plugin.pub
 
-      - name: Publish Core + GuardPlugin APKs & VNVC Certs to GitHub Releases (tag latest)
+      - name: Publish Core + GuardPlugin APKs, VNVC Certs & Hot-Swap Wasm to GitHub Releases (tag latest)
         uses: softprops/action-gh-release@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: latest
-          name: "ViNext Tactile v2.0.0 — Split-Substrate Release"
+          name: "ViNext Tactile v2.1.0 — Wasm Hot-Swap Release"
           target_commitish: ${{ github.sha }}
           files: |
             ViNext-Tactile-Core-release.apk
             ViNext-Tactile-GuardPlugin-release.apk
             ViNext-Tactile-Core-release.apk.vnvc
             ViNext-Tactile-GuardPlugin-release.apk.vnvc
-            ViNext-Tactile-v2.0.slhdsa.pub
+            ViNext-Tactile-v2.1.slhdsa.pub
+            tactile_rules.wasm
+            tactile_rules.wasm.vnm1
+            tactile_rules.slhdsa.pub
           overwrite_files: true
           fail_on_unmatched_files: true
           make_latest: "true"
           prerelease: false
           draft: false
           body: |
-            Bản phát hành chính thức **ViNext Tactile v2.0.0 (`versionCode = 3`)** — Kiến trúc Split-Substrate sạch Play Protect.
+            Bản phát hành chính thức **ViNext Tactile v2.1.0 (`versionCode = 4`)** — Split-Substrate sạch Play Protect + Lõi Ngôn Ngữ Tiếng Việt **ViNext (`.vn` → WebAssembly 1.0 `0-libc`) Hot-Swap**.
 
-            - **`ViNext-Tactile-Core-release.apk`** (không chứa `BIND_ACCESSIBILITY_SERVICE`, 4 ABI, căn chỉnh 16 KB, lõi C11 `2496 B` / `~147 ns`).
-            - **`ViNext-Tactile-GuardPlugin-release.apk`** (`< 300 KB`, 0 native `.so`, `canRetrieveWindowContent="false"`, xả tụ Safe-Null 1ms & phím cứng Vol+/Vol- 1.5s).
-            - **Chứng thư hậu lượng tử (PQ OTA):** `.vnvc` (header `VNVC` 48B + `SLH-DSA-SHAKE-128f` FIPS 205 constant-time) + khóa công khai `.pub`.
-            - **Chữ ký APK:** Cùng 1 khóa PKCS12 JDK 17 (`SUBSTRATE_BRIDGE` signature IPC).
+            - **`ViNext-Tactile-Core-release.apk`** (`0` `BIND_ACCESSIBILITY_SERVICE`, 4 ABI, căn chỉnh 16 KB, lõi C11 `2496 B` / `~134 ns`, Wasm VM `~203 ns`).
+            - **`ViNext-Tactile-GuardPlugin-release.apk`** (`< 300 KB`, `0` native `.so`, `canRetrieveWindowContent="false"`).
+            - **Hot-Swap Wasm (`tactile_rules.wasm.vnm1`):** `309 B` WebAssembly 1.0 (`0 import`, 8 hợp đồng `@require/@ensure`), header `VNM1 48 B`, chữ ký hậu lượng tử `SLH-DSA-SHAKE-128f` (`SHA3-256` chuẩn NIST FIPS 202).
             - **Commit:** `${{ github.sha }}`

@@ -15,12 +15,13 @@ CORE_SRCS := \
 	native/src/vt_engine.c
 
 PQ_SRCS := native/src/vt_pq_verify.c
+WASM_SRCS := native/src/vt_wasm_vm.c
 
 BIN_DIR := native/bin
 
-.PHONY: all pq-tool test bench zero-alloc-check validate clean
+.PHONY: all pq-tool wasm-rules test bench zero-alloc-check validate clean
 
-all: $(BIN_DIR)/test_unit_core $(BIN_DIR)/test_digital_twin $(BIN_DIR)/test_black_swan $(BIN_DIR)/test_pq_ota $(BIN_DIR)/pq_sign_tool
+all: $(BIN_DIR)/test_unit_core $(BIN_DIR)/test_digital_twin $(BIN_DIR)/test_black_swan $(BIN_DIR)/test_pq_ota $(BIN_DIR)/pq_sign_tool $(BIN_DIR)/test_wasm_vm
 
 pq-tool: $(BIN_DIR)/pq_sign_tool
 
@@ -42,28 +43,42 @@ $(BIN_DIR)/test_pq_ota: $(PQ_SRCS) native/tests/test_pq_ota.c | $(BIN_DIR)
 $(BIN_DIR)/pq_sign_tool: $(PQ_SRCS) scripts/pq_sign_tool.c | $(BIN_DIR)
 	$(CC) -std=c11 -O3 -Wall -Wextra -Werror -Inative/include $^ -o $@ $(LDFLAGS)
 
+$(BIN_DIR)/test_wasm_vm: $(PQ_SRCS) $(WASM_SRCS) native/tests/test_wasm_vm.c | $(BIN_DIR)
+	$(CC) -std=c11 -O3 -Wall -Wextra -Werror -Inative/include $^ -o $@ $(LDFLAGS) -pthread
+
+wasm-rules: $(BIN_DIR)/pq_sign_tool
+	python3 scripts/compile_vn_wasm.py \
+		--out $(BIN_DIR)/tactile_rules.wasm \
+		--sign-vnm1 $(BIN_DIR)/tactile_rules.wasm.vnm1 \
+		--out-pub $(BIN_DIR)/tactile_rules.slhdsa.pub \
+		--pq-tool $(BIN_DIR)/pq_sign_tool \
+		--rules-version 210
+	python3 scripts/compile_vn_wasm.py --emit-infinite-loop $(BIN_DIR)/evil_loop.wasm
+
 zero-alloc-check:
 	@echo "[CHECK] Verifying zero dynamic allocation symbols in native/src/*.c..."
 	@! grep -rnE '\b(malloc|calloc|realloc|free|aligned_alloc|strdup)\s*\(' native/src/ native/include/
 	@echo "[CHECK] Verifying zero anti-cheat forbidden syscalls/hooks..."
 	@! grep -rnE '\b(ptrace|LD_PRELOAD|process_vm_readv|process_vm_writev|dlopen)\b' native/ android/app/src/main/cpp/
-	@echo "[CHECK] Compiling native core + PQ verifier with -O3 and inspecting undefined symbols..."
+	@echo "[CHECK] Compiling native core + PQ verifier + Wasm VM with -O3 and inspecting undefined symbols..."
 	@mkdir -p $(BIN_DIR)
 	@$(CC) $(CFLAGS) -c $(CORE_SRCS)
-	@$(CC) -std=c11 -O3 -Wall -Wextra -Werror -Inative/include -c $(PQ_SRCS)
+	@$(CC) -std=c11 -O3 -Wall -Wextra -Werror -Inative/include -c $(PQ_SRCS) $(WASM_SRCS)
 	@mv *.o $(BIN_DIR)/
 	@! nm -u $(BIN_DIR)/vt_*.o | grep -E '\b(malloc|calloc|realloc|free|mmap)\b'
 	@echo "[PASS] Zero-allocation & anti-cheat static checks passed!"
 
-test: all zero-alloc-check
-	@echo "=== [1/4] C11 Core Unit Tests (v2.0) ==="
+test: all wasm-rules zero-alloc-check
+	@echo "=== [1/5] C11 Core Unit Tests (v2.1) ==="
 	./$(BIN_DIR)/test_unit_core
-	@echo "=== [2/4] Faulty-Screen Digital Twin (Tier 1) ==="
+	@echo "=== [2/5] Faulty-Screen Digital Twin (Tier 1) ==="
 	./$(BIN_DIR)/test_digital_twin
-	@echo "=== [3/4] Black-Swan Stress & Hidden Edge-Case Suite ==="
+	@echo "=== [3/5] Black-Swan Stress & Hidden Edge-Case Suite ==="
 	./$(BIN_DIR)/test_black_swan
-	@echo "=== [4/4] Post-Quantum SLH-DSA-SHAKE-128f + VNVC OTA Verifier ==="
+	@echo "=== [4/5] Post-Quantum SLH-DSA-SHAKE-128f + VNVC OTA Verifier ==="
 	./$(BIN_DIR)/test_pq_ota
+	@echo "=== [5/5] WebAssembly 1.0 0-libc VM, BS-8 (Fuel/Tamper) & BS-9 (Hot-Swap) ==="
+	./$(BIN_DIR)/test_wasm_vm
 
 validate:
 	python3 scripts/validate_repo.py
