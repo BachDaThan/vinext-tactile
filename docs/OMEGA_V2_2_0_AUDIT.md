@@ -1,6 +1,6 @@
 # Kiểm toán nâng cấp ViNext Tactile v2.2.0
 
-> **Trạng thái hiện tại: ĐANG SỬA HAI BLOCKER TIER2.** Người dùng cấp phép thêm một ngân sách riêng tối đa2 run ngày2026-12-28, trên cùng nhánh; ngân sách trước đã dùng hết và kết quả giữ bên dưới. Chưa có run nào của ngân sách mới được dispatch lúc ghi kế hoạch này. Không merge main, không publish APK.
+> **Trạng thái hiện tại: ĐANG SỬA HAI BLOCKER TIER2.** Người dùng cấp phép thêm một ngân sách riêng tối đa2 run ngày2026-12-28, trên cùng nhánh; ngân sách trước đã dùng hết và kết quả giữ bên dưới. Đã dùng1/2 run của ngân sách mới; lượt chẩn đoán đã hoàn tất, bản sửa test đang chờ lượt2 xác nhận. Không merge main, không publish APK.
 
 ## Đợt sửa Tier2 được cấp phép tiếp (2026-12-28)
 
@@ -21,7 +21,26 @@
 - Vòng1 mới sẽ giữ nguyên test lỗi, bổ sung stack đầy đủ có giới hạn qua JUnit annotations và dump aapt2/version để xác định lỗi code thật hay môi trường. Vòng2 chỉ dùng nếu còn cần sửa/xác nhận; không hạ103/36/5 test, không tính skipped thành pass, không dispatch quá2 run.
 - Kiểm local trước vòng1: `make validate && make test` PASS; parser release11 regression PASS, gate report8 regression PASS, YAML/shell/Python/diff syntax PASS. Không có JDK/Gradle/SDK local nên đây **không phải** kết quả Android mới. Test và code production Android giữ nguyên để tái hiện chính xác NPE; gate tổng tăng từ36 lên103 trong khi vẫn yêu cầu riêng36 lượt V220.
 
-## Kiểm chứng CI bổ sung được người dùng cấp phép (2026-12-28)
+### Lượt1/2 của đợt sửa Tier2 — `7b3df7f`
+
+[Run52314172704](https://github.com/BachDaThan/vinext-tactile/actions/runs/52314172704), **overall FAILURE** do ca lỗi được giữ nguyên để tái hiện. Tier1 PASS; KVM API31 và API35 đều **full-job PASS**. Robolectric đủ103 execution, 99 PASS / 4 FAIL / 0 skipped; 36 lượt riêng V220 vẫn đủ. JDK17 PKCS12 PASS.
+
+**Stack thực tế của cả bốn API:** `java.lang.NullPointerException` → `V220ThermalProtectionRobolectricTest.kt:261`, chính dòng test `assertTrue(TactileOverlayService.status.protection!!.autoEco)`. Không có frame production ném NPE. Dịch vụ mới tạo đã đánh dấu `running=true` nhưng lượt Handler poll đầu chưa công bố `protection`; khi View thêm cửa sổ, traversal barrier cần một VSync tương lai. `ShadowChoreographer` đã PAUSED nên `idle()` chỉ xử lý thời điểm hiện tại, không đưa clock tới frame đó. Đây là lỗi đồng bộ đồng hồ/test setup, không có bằng chứng crash dereference trong production service.
+
+**Release audit trên APK thật đã PASS**, không chỉ parser fixtures:
+
+- Core **2.070.152 B**; GuardPlugin **23.537 B <300.000 B**.
+- Dump aapt2 xác nhận **cả hai**: `versionCode(...)=6`, `versionName(...)="2.2.0"`; bridge `protectionLevel(...)=0x00000002`; compiled Plugin config `canRetrieveWindowContent(...)=false`.
+- Cùng chứng thư ký PKCS12 tạm; 4 ABI Core, byte-identical assets v220, zipalign16KB, Core không A11y, Plugin không INTERNET/native đều đạt. Đây là CI identity dùng một lần, **không phải khóa production** và không publish APK.
+- Bằng chứng annotations nằm ở [Tier2 job161792045000](https://github.com/BachDaThan/vinext-tactile/actions/runs/52314172704/job/161792045000); dump và `release-apk-audit/result.json` được upload cùng reports.
+
+### Sửa trước lượt2/2 của đợt sửa Tier2
+
+Chỉ đổi ca Robolectric lỗi: mỗi lần tạo/chuyển trạng thái dịch vụ sẽ tick **48ms (3×16ms)** có giới hạn và yêu cầu số poll production tăng trước khi đọc state; không gọi thẳng runnable, không tự gán state, không catch/skip lỗi. Giữ toàn bộ ca9×4 và assertions Eco/poll10s/saved preference/VSync; bổ sung khôi phục phải thật sự attach và khi Eco trở lại phải detach WindowManager. Không đổi code production, ngưỡng nhiệt, scheduler hay logic overlay để làm xanh test.
+
+Portable `make validate && make test` sau bản sửa PASS; 41 Kotlin parse PASS, YAML/main-only release/dependencies/103 và36 gates/shell/Python/diff checks PASS. Không có Android local nên chưa coi test sửa đã PASS trước lượt2. Lượt2 là lượt cuối của ngân sách mới, chưa có kết quả lúc ghi phần này.
+
+## Kiểm chứng CI bổ sung của ngân sách trước (2026-12-28)
 
 Ngân sách mới: tối đa **2 run CI bổ sung**, chỉ trên `arena/bda1193c-vinext-tactile`; không merge/publish. Các run cũ bên dưới giữ làm lịch sử, không dùng làm bằng chứng cho code mới.
 

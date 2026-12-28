@@ -23,6 +23,7 @@ import com.vinext.tactile.core.NotificationPermissionGate
 import com.vinext.tactile.core.TactileConfig
 import com.vinext.tactile.core.ThermalHeadroomReader
 import com.vinext.tactile.core.ThermalProtectionController
+import com.vinext.tactile.core.ThermalProtectionState
 import com.vinext.tactile.core.ThermalReading
 import com.vinext.tactile.core.ThermalTelemetry
 import com.vinext.tactile.core.ThermalWarningNotifier
@@ -254,29 +255,43 @@ class V220ThermalProtectionRobolectricTest {
         ShadowSettings.setCanDrawOverlays(true)
         battery(330, -700_000)
         val controller = Robolectric.buildService(TactileOverlayService::class.java).create()
+        // addView schedules a traversal synchronization barrier. With a paused
+        // Choreographer, idle() alone cannot reach that future vsync, so the
+        // synchronous Handler poll has not initialized status.protection yet.
+        // Run three bounded 16ms frames, not runToEndOfTasks (the real view and
+        // service both repost). Also require a NEW poll at every transition;
+        // a stale status must never make the lifecycle assertions pass.
+        fun runScheduledPoll(previousPolls: Long): ThermalProtectionState {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(48))
+            val status = TactileOverlayService.status
+            assertTrue("A real service poll must run after the window traversal",
+                status.thermalPolls > previousPolls)
+            return requireNotNull(status.protection) { "Scheduled service poll did not publish protection" }
+        }
         try {
-            shadowOf(Looper.getMainLooper()).idle()
+            val eco = runScheduledPoll(0L)
             val service = controller.get()
             assertTrue(TactileOverlayService.status.running)
-            assertTrue(TactileOverlayService.status.protection!!.autoEco)
-            assertEquals(10_000L, TactileOverlayService.status.protection!!.pollIntervalMs)
+            assertTrue(eco.autoEco)
+            assertEquals(10_000L, eco.pollIntervalMs)
             assertNull(ReflectionHelpers.getField<TouchRippleOverlayView?>(service, "rippleOverlay"))
             assertTrue("Eco must not overwrite the saved preference", cfg.rippleEnabled)
+            var previousPolls = TactileOverlayService.status.thermalPolls
             battery(330, -100_000)
             service.onStartCommand(Intent(app, TactileOverlayService::class.java).setAction(TactileOverlayService.ACTION_SYNC), 0, 2)
-            shadowOf(Looper.getMainLooper()).idle()
-            assertFalse(TactileOverlayService.status.protection!!.autoEco)
+            assertFalse(runScheduledPoll(previousPolls).autoEco)
             val restored = ReflectionHelpers.getField<TouchRippleOverlayView>(service, "rippleOverlay")
             assertNotNull(restored)
             assertTrue(restored.renderingEnabled)
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(48))
+            assertTrue("Restored production view must attach to WindowManager", restored.isAttachedToWindow)
             assertTrue("Restored production view must restart VSync", restored.isVsyncRunning)
+            previousPolls = TactileOverlayService.status.thermalPolls
             battery(330, -700_000)
             service.onStartCommand(Intent(app, TactileOverlayService::class.java).setAction(TactileOverlayService.ACTION_SYNC), 0, 3)
-            shadowOf(Looper.getMainLooper()).idle()
-            assertTrue(TactileOverlayService.status.protection!!.autoEco)
+            assertTrue(runScheduledPoll(previousPolls).autoEco)
             assertNull(ReflectionHelpers.getField<TouchRippleOverlayView?>(service, "rippleOverlay"))
             assertFalse("Removing Eco view must cancel its live frame callback", restored.isVsyncRunning)
+            assertFalse("Eco view must actually detach from WindowManager", restored.isAttachedToWindow)
             assertTrue(cfg.rippleEnabled)
         } finally { controller.destroy() }
         assertFalse(TactileOverlayService.status.running)
