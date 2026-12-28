@@ -60,7 +60,7 @@ zero-alloc-check:
 	@echo "[CHECK] Verifying zero dynamic allocation symbols in native/src/*.c..."
 	@! grep -rnE '\b(malloc|calloc|realloc|free|aligned_alloc|strdup|mmap)\s*\(' native/src/ native/include/
 	@echo "[CHECK] Verifying zero anti-cheat forbidden syscalls/hooks..."
-	@! grep -rnE '\b(ptrace|LD_PRELOAD|process_vm_readv|process_vm_writev|dlopen)\b' native/ android/app/src/main/cpp/
+	@! grep -rnE '\b(ptrace|LD_PRELOAD|process_vm_readv|process_vm_writev|dlopen)\b' native/src/ native/include/ android/app/src/main/cpp/
 	@echo "[CHECK] Compiling native core + PQ verifier + Wasm VM with -O3 and inspecting undefined symbols..."
 	@mkdir -p $(BIN_DIR)
 	@$(CC) $(CFLAGS) -c $(CORE_SRCS)

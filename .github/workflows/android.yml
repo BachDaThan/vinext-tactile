@@ -25,6 +25,7 @@ jobs:
           set -euo pipefail
           mkdir -p build/reports
           { make validate && make test; } 2>&1 | tee build/reports/tier1.log
+          python3 scripts/annotate_ci_failure.py --metrics build/reports/tier1.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -55,12 +56,23 @@ jobs:
           set -euo pipefail
           mkdir -p build/reports
           gradle -p android :app:testDebugUnitTest :plugin:assembleDebug --no-daemon --stacktrace 2>&1 | tee build/reports/tier2.log
+      - name: Annotate Android compile/test failures
+        if: failure()
+        run: python3 scripts/annotate_ci_failure.py build/reports/tier2.log
       - name: Require executed v220 tests; skipped is NOT pass
         if: always()
         run: |
           python3 scripts/check_test_results.py 'android/app/build/test-results/testDebugUnitTest/TEST-*.xml' \
             --require-class com.vinext.tactile.V220ThermalProtectionRobolectricTest --minimum-tests 32 \
             --out build/reports/tier2.json
+      - name: Build and audit both release variants with disposable CI-only identity (NO publish)
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/check_release_build.sh 2>&1 | tee build/reports/release-audit.log
+      - name: Annotate release-variant audit failures
+        if: failure()
+        run: python3 scripts/annotate_ci_failure.py build/reports/release-audit.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -94,7 +106,16 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-          test -r /dev/kvm && test -w /dev/kvm
+          sudo udevadm settle
+          if [ ! -c /dev/kvm ]; then
+            echo "::error::Runner has no /dev/kvm device; hardware KVM is mandatory (no software-emulation fallback)."
+            exit 1
+          fi
+          sudo chmod a+rw /dev/kvm
+          if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+            echo "::error::Runner cannot access /dev/kvm after udev settle/chmod."
+            exit 1
+          fi
       - name: Install Android SDK and emulator
         run: bash scripts/setup_android_ci.sh emulator platform-tools
       - name: Boot full Android; inject sensor temperature 36.4 / 39.2 and real window MotionEvents
@@ -107,6 +128,9 @@ jobs:
           disable-animations: true
           emulator-options: -accel on -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -memory 3072 -cores 2
           script: bash scripts/run_kvm_tests.sh
+      - name: Annotate KVM build/test failures
+        if: failure()
+        run: python3 scripts/annotate_ci_failure.py build/reports/kvm-build.log build/reports/kvm-gradle.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

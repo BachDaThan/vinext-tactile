@@ -21,7 +21,7 @@ void vt_pino_thermal_reset(vt_pino_thermal_state_t *st, float ambient_c) {
 
 static void step_pde(vt_pino_thermal_state_t *st, int substeps) {
     float next[VT_PINO_NODES];
-    /* Joule heating offset from battery discharge/charge current (I^2 * R approximation) */
+    /* Bounded current-derived heating proxy; not a calibrated I^2*R power model. */
     float abs_ma = vt_absf(st->battery_current_ma);
     float joule_boost = vt_clampf((abs_ma / 2500.0f) * (st->charging ? 1.8f : 1.0f), 0.0f, 5.5f);
     float src_temp = vt_clampf(st->battery_temp_c + joule_boost, -20.0f, 85.0f);

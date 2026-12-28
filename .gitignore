@@ -25,3 +25,8 @@ native/bin/
 Thumbs.db
 __pycache__/
 *.pyc
+
+# Local validation tools and PKCS12 credentials
+.cache/
+*.p12
+*.pfx

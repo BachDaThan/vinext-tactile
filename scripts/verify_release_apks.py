@@ -65,6 +65,9 @@ def main():
     if certs[0] != certs[1]:
         raise ValueError("Core and Plugin signing certificates differ")
     print(json.dumps(dict(artifacts=artifacts, certificate_sha256=certs[0], hard_failures=0, skipped=0), indent=2))
+    if os.environ.get("GITHUB_ACTIONS"):
+        print("::notice::APK audit passed: " + ", ".join(f"{item['artifact']}={item['size_bytes']} B" for item in artifacts) +
+              "; same signing cert; Core=4 ABI/no A11y; Plugin=no INTERNET/no native/window content=false; byte-identical v220 assets; hard_failures=0 skipped=0")
 
 
 if __name__ == "__main__":

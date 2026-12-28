@@ -8,7 +8,7 @@ for tool in java gradle adb; do
 done
 mkdir -p build/reports
 adb wait-for-device
-gradle -p android :app:installDebug :plugin:installDebug :app:assembleDebugAndroidTest --no-daemon --stacktrace
+gradle -p android :app:installDebug :plugin:installDebug :app:assembleDebugAndroidTest --no-daemon --stacktrace 2>&1 | tee build/reports/kvm-build.log
 SDK="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
 if [ "$SDK" -ge 33 ]; then adb shell pm grant com.vinext.tactile android.permission.POST_NOTIFICATIONS; fi
 adb shell appops set com.vinext.tactile SYSTEM_ALERT_WINDOW allow
