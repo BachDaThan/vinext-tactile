@@ -4,7 +4,7 @@
 
 Ứng dụng Android 8+ / API 26+ · MIT · `versionName = 2.2.0`, `versionCode = 6` cho cả Core và GuardPlugin.
 
-> **Chưa đủ điều kiện merge/phát hành:** CI xác nhận trên `26018b4` đã hoàn tất: Tier1, Release Audit và KVM API31/35 PASS; Robolectric vẫn99/103 PASS, 4 FAIL, 0 skipped. Visibility property chưa giải quyết assertion attach overlay; không có kết quả xanh100%.
+> **Toàn bộ gate CI đã PASS** trên code commit `be39de5`: Robolectric **103/103**, Tier1, Release Audit và KVM API31/35; **0 lỗi, 0 skipped tests**. Bàn giao để người dùng xem xét Merge/phát hành; agent chưa merge main hay publish APK. Đây không phải xác nhận điện thoại M51 vật lý hoặc khóa ký production.
 
 ## Bản nâng cấp 2.2.0
 
@@ -62,11 +62,13 @@ Workflow chỉ publish cả **`ViNext-Tactile-Core-release.apk`**, **`ViNext-Tac
 
 Ba vòng sandbox sau nâng cấp: `make validate && make test` thành công; vòng cuối 6,932s, kể cả regression atomic ABI C11/C++17. Engine **2.536 B**, BS-11 **0/70 chặn nhầm** cho mỗi chế độ, Node Wasm **3.962 kiểm tra**, `hard_failures=0`, `skipped=0` cho những suite đã chạy. Số đo thời gian phụ thuộc máy; xem log/báo cáo kiểm toán.
 
-**CI mới nhất:** đã chạy đúng1/1 vòng xác nhận được cấp phép trên commit `26018b4`. Run [52320834405](https://github.com/BachDaThan/vinext-tactile/actions/runs/52320834405) hoàn tất **overall FAILURE**: **Tier1 PASS, KVM API31 PASS, KVM API35 PASS, release-variant APK audit PASS**. Mỗi KVM thực thi5 tests + replay39,2°C1 test và OS-input/PID/foreground scenarios, không skip. Hai APK thật đúng `versionCode=6`, `versionName=2.2.0`; Core2.070.152 B, GuardPlugin23.537 B; cùng chứng thư CI tạm và các gate ABI/assets/permission/window-content/alignment đạt.
+**CI mới nhất:** run [52324200935](https://github.com/BachDaThan/vinext-tactile/actions/runs/52324200935) trên code commit `be39de56932e760bfa2969d1ee6c7437032d1d00` hoàn tất **SUCCESS**, dùng đúng1/1 vòng mới được cấp phép. **Tier1 PASS; Robolectric103/103 PASS (riêng V22036/36),0 lỗi/skip; Release Audit PASS; KVM API31 và API35 PASS**. Mỗi KVM thực thi5 tests +1 replay39,2°C và OS-input/PID/foreground scenarios. Hai APK thật đúng `versionCode=6`, `versionName=2.2.0`; Core2.070.152 B, GuardPlugin23.537 B; cùng chứng thư CI tạm, đạt ABI/assets/permission/window-content/alignment gates.
 
-**Chưa đạt toàn bộ gate:** Robolectric **99/103 PASS, 4 FAIL, 0 skipped**, riêng V220 đủ36 execution. Cả bốn API26/30/31/35 vẫn dừng ở `Restored production view must attach to WindowManager` tại `V220ThermalProtectionRobolectricTest.kt:300`. NPE cũ đã qua nhưng visibility opt-in **không phải bản sửa đầy đủ**; cần chẩn đoán/sửa lifecycle attach, không coi KVM PASS hay portable PASS là thay thế. Sau run chỉ cập nhật tài liệu, không sửa code/test hay dispatch lại. Chưa khuyến nghị merge main, không publish APK.
+**Blocker attach đã đóng:** không phải service chưa kích hoạt restore hoặc WindowManager shadow chỉ ghi danh sách. Test cũ coi một lần `idleFor(48ms)` là3 frame, trong khi poll có thể thêm View ở cuối lần idle và traversal cần frame tiếp theo. Test mới chờ từng pha qua tick16ms có giới hạn, giữ kiểm chứng registration/parent/attach/VSync và gỡ/detach khi bật Eco lại. Log cả4 API xác nhận registered=true/parent=ViewRootImpl/attached=false → sau1 tick attached=true/VSync=true → Eco bật lại unregister/detach/VSync=false, vẫn giữ tùy chọn người dùng. Không ép callback attach hay giảm số test/assertions.
 
-Chi tiết số đo, URL CI và điều kiện nghiệm thu còn thiếu trong [báo cáo bàn giao](docs/OMEGA_V2_2_0_AUDIT.md). Không có phép đo điện thoại M51 thật trong sandbox.
+**Bàn giao:** đủ các gate CI được yêu cầu để người dùng xem xét Merge và phát hành theo main-only pipeline. Job publish trên nhánh cố ý SKIPPED, không tính là production signing PASS; chưa merge/tag/publish hay đổi khóa ký. Sau run xanh chỉ cập nhật tài liệu; không chạy thêm CI.
+
+Chi tiết số đo, URL CI, trạng thái nghiệm thu và giới hạn trong [báo cáo bàn giao](docs/OMEGA_V2_2_0_AUDIT.md). Không có phép đo điện thoại M51 thật trong sandbox.
 
 ## Tài liệu
 
