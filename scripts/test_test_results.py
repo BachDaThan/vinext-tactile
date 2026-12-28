@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Regression tests for the CI report gate (fixtures are report XML, not app mocks)."""
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -83,6 +85,33 @@ class ReportGateTests(unittest.TestCase):
         self.assertTrue(result["incomplete"])
         self.assertEqual(len(result["observations"]), 20)
         self.assertTrue(all(len(line) == 1500 for line in result["observations"]))
+
+    def test_focus_log_annotations_are_passive_and_escape_command_syntax(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "kvm-focus.log"
+            log.write_text('unrelated stdout\n[v220-focus] phase=after-wake focus=true 100%\n'
+                           '::error::not an annotation emitted by this script\n')
+            process = subprocess.run(
+                [sys.executable, str(Path(__file__).with_name('annotate_ci_failure.py')),
+                 '--metrics', str(log)], capture_output=True, text=True, check=True)
+        self.assertEqual(process.stdout,
+                         '::notice::[v220-focus] phase=after-wake focus=true 100%25\n')
+        # A diagnostic is never a JUnit execution or evidence that tests succeeded.
+        result = summarize(self.report('<system-out>[v220-focus] hard_failures=0</system-out>'))
+        self.assertFalse(result['success'])
+        self.assertEqual(result['tests'], 0)
+
+    def test_focus_log_annotations_are_bounded(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / 'kvm-focus.log'
+            log.write_text(''.join(f'[v220-focus] sample={i} ' + 'x' * 3000 + '\n' for i in range(40)))
+            process = subprocess.run(
+                [sys.executable, str(Path(__file__).with_name('annotate_ci_failure.py')),
+                 '--metrics', str(log)], capture_output=True, text=True, check=True)
+        lines = process.stdout.splitlines()
+        self.assertEqual(len(lines), 20)
+        self.assertTrue(all(line.startswith('::notice::[v220-focus] ') for line in lines))
+        self.assertTrue(all(len(line) <= len('::notice::') + 2000 for line in lines))
 
     def test_long_stack_is_bounded_but_keeps_origin_and_nested_cause(self):
         stack = 'at origin(Origin.kt:1)\n' + '  at framework.method(File.java:1)\n' * 1000

@@ -4,7 +4,7 @@
 
 Ứng dụng Android 8+ / API 26+ · MIT · `versionName = 2.2.0`, `versionCode = 6` cho cả Core và GuardPlugin.
 
-> **Toàn bộ gate CI đã PASS** trên code commit `be39de5`: Robolectric **103/103**, Tier1, Release Audit và KVM API31/35; **0 lỗi, 0 skipped tests**. Bàn giao để người dùng xem xét Merge/phát hành; agent chưa merge main hay publish APK. Đây không phải xác nhận điện thoại M51 vật lý hoặc khóa ký production.
+> **Trạng thái nghiệm thu:** xem [checks của PR#5](https://github.com/BachDaThan/vinext-tactile/pull/5/checks) và comment kết quả vòng sửa focus. Run xanh `be39de5` là mốc lịch sử, không thay thế kiểm tra của PR head mới. Chỉ xem xét Merge khi mọi gate bắt buộc của head đều PASS; agent chưa merge main/publish APK hay kiểm thử M51 vật lý.
 
 ## Bản nâng cấp 2.2.0
 
@@ -62,11 +62,15 @@ Workflow chỉ publish cả **`ViNext-Tactile-Core-release.apk`**, **`ViNext-Tac
 
 Ba vòng sandbox sau nâng cấp: `make validate && make test` thành công; vòng cuối 6,932s, kể cả regression atomic ABI C11/C++17. Engine **2.536 B**, BS-11 **0/70 chặn nhầm** cho mỗi chế độ, Node Wasm **3.962 kiểm tra**, `hard_failures=0`, `skipped=0` cho những suite đã chạy. Số đo thời gian phụ thuộc máy; xem log/báo cáo kiểm toán.
 
-**CI mới nhất:** run [52324200935](https://github.com/BachDaThan/vinext-tactile/actions/runs/52324200935) trên code commit `be39de56932e760bfa2969d1ee6c7437032d1d00` hoàn tất **SUCCESS**, dùng đúng1/1 vòng mới được cấp phép. **Tier1 PASS; Robolectric103/103 PASS (riêng V22036/36),0 lỗi/skip; Release Audit PASS; KVM API31 và API35 PASS**. Mỗi KVM thực thi5 tests +1 replay39,2°C và OS-input/PID/foreground scenarios. Hai APK thật đúng `versionCode=6`, `versionName=2.2.0`; Core2.070.152 B, GuardPlugin23.537 B; cùng chứng thư CI tạm, đạt ABI/assets/permission/window-content/alignment gates.
+**Lịch sử trước bản sửa focus:** [run thủ công52324200935](https://github.com/BachDaThan/vinext-tactile/actions/runs/52324200935) trên `be39de5` SUCCESS (103/103, V22036/36, Release Audit, Tier1 và cả hai KVM). Tuy nhiên [lượt PR52327683148](https://github.com/BachDaThan/vinext-tactile/actions/runs/52327683148) trên `bdee5a4` sau đó **FAIL ở KVM35**: cửa sổ test không nhận focus trước OS injection. Tier1, Robolectric103/103, Release Audit và KVM31 của lượt PR vẫn PASS; không dùng run cũ để coi PR mới đã xanh.
+
+**Bản sửa focus:** fixture emulator lưu/khôi phục screen timeout và đánh thức/mở keyguard; test yêu cầu interactive/unlocked/resumed/attached/visible/focus thật trước injection. Regression chủ động sleep → wake, rồi vẫn bắt đủ22 SOURCE_TOUCHSCREEN samples qua InputDispatcher tới View và JNI. KEEP_SCREEN_ON chỉ gắn View test; không thêm wakelock/lockscreen bypass hay sửa app/Plugin/native production. Khi fail lưu trạng thái WindowManager/Power/Activity và log focus, không retry/skip để che lỗi.
+
+**Kết quả của head sửa focus:** xem [PR#5/checks](https://github.com/BachDaThan/vinext-tactile/pull/5/checks); kết luận và bằng chứng được ghi ở mô tả/comment PR sau lượt CI duy nhất được người dùng cấp phép. Chỉ một push code để kích hoạt1 lượt `pull_request/synchronize`, không dispatch/rerun thêm hay push tài liệu sau đó gây lượt thứ hai. Local `make validate && make test` PASS không được tính thay Android/KVM.
 
 **Blocker attach đã đóng:** không phải service chưa kích hoạt restore hoặc WindowManager shadow chỉ ghi danh sách. Test cũ coi một lần `idleFor(48ms)` là3 frame, trong khi poll có thể thêm View ở cuối lần idle và traversal cần frame tiếp theo. Test mới chờ từng pha qua tick16ms có giới hạn, giữ kiểm chứng registration/parent/attach/VSync và gỡ/detach khi bật Eco lại. Log cả4 API xác nhận registered=true/parent=ViewRootImpl/attached=false → sau1 tick attached=true/VSync=true → Eco bật lại unregister/detach/VSync=false, vẫn giữ tùy chọn người dùng. Không ép callback attach hay giảm số test/assertions.
 
-**Bàn giao:** đủ các gate CI được yêu cầu để người dùng xem xét Merge và phát hành theo main-only pipeline. Job publish trên nhánh cố ý SKIPPED, không tính là production signing PASS; chưa merge/tag/publish hay đổi khóa ký. Sau run xanh chỉ cập nhật tài liệu; không chạy thêm CI.
+**Điều kiện bàn giao:** chỉ khi Tier1, Robolectric103/103 (V22036/36,0 lỗi/skip), Release Audit và cả hai KVM của head cần kiểm tra thực sự PASS. Job publish trên nhánh cố ý SKIPPED, không tính là production signing PASS; chưa merge/tag/publish hay đổi khóa ký. Các bản APK audit dùng identity CI tạm, không chứng minh khóa production.
 
 Chi tiết số đo, URL CI, trạng thái nghiệm thu và giới hạn trong [báo cáo bàn giao](docs/OMEGA_V2_2_0_AUDIT.md). Không có phép đo điện thoại M51 thật trong sandbox.
 

@@ -1,12 +1,18 @@
 package com.vinext.tactile
 
+import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.app.UiAutomation
 import android.content.Context
 import android.content.Intent
+import android.graphics.Rect
+import android.os.Build
+import android.os.PowerManager
 import android.os.SystemClock
+import android.util.Log
 import android.view.InputDevice
 import android.view.MotionEvent
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -39,15 +45,83 @@ class TactileInstrumentedTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val context get() = instrumentation.targetContext
     private val automation get() = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+    private val power get() = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+    private val keyguard get() = context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
 
-    private fun await(message: String, timeoutMs: Long = 12_000L, condition: () -> Boolean) {
+    private fun await(
+        message: String,
+        timeoutMs: Long = 12_000L,
+        diagnostics: () -> String = { "" },
+        condition: () -> Boolean,
+    ) {
         val deadline = SystemClock.elapsedRealtime() + timeoutMs
         while (!condition() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(50L)
-        assertTrue(message, condition())
+        val ready = condition()
+        val detail = if (ready) "" else diagnostics()
+        if (!ready) Log.e("ViNextKvm", "$message; $detail")
+        assertTrue("$message; $detail", ready)
     }
 
     private fun shell(command: String): String = automation.executeShellCommand(command).use {
         android.os.ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().use { reader -> reader.readText() }
+    }
+
+    private fun wakeAndUnlockDisplay() {
+        // ActivityScenario waits for lifecycle, NOT display wake/unlock or window focus.
+        // These shell actions affect only the disposable emulator, never production UI.
+        shell("input keyevent KEYCODE_WAKEUP")
+        await("Emulator display did not wake", diagnostics = { "interactive=${power.isInteractive}" }) {
+            power.isInteractive
+        }
+        shell("wm dismiss-keyguard")
+        await("Emulator keyguard was not dismissed", diagnostics = { "keyguard=${keyguard.isKeyguardLocked}" }) {
+            !keyguard.isKeyguardLocked
+        }
+    }
+
+    private data class TouchWindowState(
+        val interactive: Boolean,
+        val keyguardLocked: Boolean,
+        val resumed: Boolean,
+        val focused: Boolean,
+        val attached: Boolean,
+        val shown: Boolean,
+        val bounds: Rect,
+    ) {
+        val ready: Boolean get() = interactive && !keyguardLocked && resumed && focused &&
+            attached && shown && !bounds.isEmpty
+    }
+
+    private fun touchWindowState(
+        scenario: ActivityScenario<MainActivity>,
+        ripple: TouchRippleOverlayView,
+    ): TouchWindowState {
+        lateinit var state: TouchWindowState
+        scenario.onActivity { activity ->
+            val bounds = Rect()
+            val visible = ripple.getGlobalVisibleRect(bounds)
+            state = TouchWindowState(
+                power.isInteractive, keyguard.isKeyguardLocked,
+                activity.lifecycle.currentState == Lifecycle.State.RESUMED,
+                activity.hasWindowFocus(), ripple.isAttachedToWindow,
+                visible && ripple.isShown, bounds,
+            )
+        }
+        return state
+    }
+
+    private fun awaitTouchWindow(
+        scenario: ActivityScenario<MainActivity>,
+        ripple: TouchRippleOverlayView,
+        phase: String,
+    ): TouchWindowState {
+        var state = touchWindowState(scenario, ripple)
+        await("Touch window must own focus before OS injection ($phase)", diagnostics = { state.toString() }) {
+            state = touchWindowState(scenario, ripple)
+            state.ready
+        }
+        Log.i("ViNextKvm", "[v220-focus] sdk=${Build.VERSION.SDK_INT} phase=$phase $state")
+        return state
     }
 
     @Before
@@ -55,6 +129,7 @@ class TactileInstrumentedTest {
         instrumentation.runOnMainSync { context.stopService(Intent(context, TactileOverlayService::class.java)) }
         await("Previous foreground service did not stop") { !TactileOverlayService.status.running }
         ZeroShizukuFlushCoordinator.resetAutoCooldownForTest()
+        wakeAndUnlockDisplay()
     }
 
     @After
@@ -62,6 +137,8 @@ class TactileInstrumentedTest {
         instrumentation.runOnMainSync { context.stopService(Intent(context, TactileOverlayService::class.java)) }
         await("Scenario service did not stop") { !TactileOverlayService.status.running }
         shell("dumpsys battery reset")
+        // Restore display readiness even if the explicit sleep/wake regression failed.
+        wakeAndUnlockDisplay()
     }
 
     private fun setBatteryTemperature(tenths: Int) {
@@ -232,8 +309,11 @@ class TactileInstrumentedTest {
             // touch listener. UiAutomation injects through Android InputDispatcher
             // without disabling the real GuardPlugin accessibility service.
             val received = AtomicInteger()
+            lateinit var ripple: TouchRippleOverlayView
             scenario.onActivity { activity ->
-                val ripple = TouchRippleOverlayView(activity)
+                ripple = TouchRippleOverlayView(activity)
+                // Test-only View flag; do not add a wakelock/lockscreen bypass to MainActivity.
+                ripple.keepScreenOn = true
                 ripple.setOnTouchListener { _, event ->
                     ripple.recordMotionEvent(event)
                     received.incrementAndGet()
@@ -241,11 +321,19 @@ class TactileInstrumentedTest {
                 }
                 activity.setContentView(ripple)
             }
-            await("Touch window must own focus before OS injection") {
-                var focused = false
-                scenario.onActivity { focused = it.hasWindowFocus() }
-                focused
-            }
+            awaitTouchWindow(scenario, ripple, "before-sleep")
+            // Deterministically exercise the previously missing display precondition.
+            // A resumed/attached Activity alone must not count as an input-ready window.
+            shell("input keyevent KEYCODE_SLEEP")
+            await("KEYCODE_SLEEP did not turn off the emulator display") { !power.isInteractive }
+            val sleeping = touchWindowState(scenario, ripple)
+            assertFalse("A sleeping display must not pass touch readiness: $sleeping", sleeping.ready)
+            Log.i("ViNextKvm", "[v220-focus] sdk=${Build.VERSION.SDK_INT} phase=sleeping $sleeping")
+            wakeAndUnlockDisplay()
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            val ready = awaitTouchWindow(scenario, ripple, "after-wake")
+            assertTrue("All 22 screen coordinates must lie inside the visible View: $ready",
+                ready.bounds.contains(250, 800) && ready.bounds.contains(418, 800))
             instrumentation.waitForIdleSync()
             val before = NativeTactileEngine.getTelemetrySnapshot()
             val downTime = SystemClock.uptimeMillis()
@@ -272,6 +360,8 @@ class TactileInstrumentedTest {
                 (snap.droppedDuplicates + snap.droppedGhosts + snap.droppedPalms + snap.droppedMirrors) -
                     (before.droppedDuplicates + before.droppedGhosts + before.droppedPalms + before.droppedMirrors))
             assertEquals(0L, snap.watchdogTrips)
+            Log.i("ViNextKvm", "[v220-focus] sdk=${Build.VERSION.SDK_INT} phase=injected " +
+                "samples=${received.get()} jniEvents=${snap.totalEvents - before.totalEvents} sleepWakeRegression=true")
             val requests = TactileOverlayService.status.autoSafeNullRequests
             val polls = TactileOverlayService.status.thermalPolls
             shell("input keyevent KEYCODE_HOME")

@@ -8,9 +8,54 @@ for tool in java gradle adb; do
 done
 mkdir -p build/reports
 exec > >(tee build/reports/kvm-scenario.log) 2>&1
-trap 'rc=$?; echo "::error::KVM scenario failed (exit=$rc, line=$LINENO): $BASH_COMMAND" >&2; exit "$rc"' ERR
-trap 'adb shell dumpsys battery reset >/dev/null 2>&1 || true' EXIT
+ORIGINAL_SCREEN_OFF_TIMEOUT=""
+
+cleanup() {
+  timeout 10s adb shell dumpsys battery reset >/dev/null 2>&1 || true
+  if [ "$ORIGINAL_SCREEN_OFF_TIMEOUT" = null ]; then
+    timeout 10s adb shell settings delete system screen_off_timeout >/dev/null 2>&1 || true
+  elif [ -n "$ORIGINAL_SCREEN_OFF_TIMEOUT" ]; then
+    timeout 10s adb shell settings put system screen_off_timeout "$ORIGINAL_SCREEN_OFF_TIMEOUT" >/dev/null 2>&1 || true
+  fi
+}
+
+report_failure() {
+  local rc="$1" line="$2" command="$3"
+  trap - ERR
+  echo "::error::KVM scenario failed (exit=$rc, line=$line): $command" >&2
+  # Preserve the original failure and collect bounded diagnostics, never retry tests.
+  timeout 10s adb shell dumpsys window windows > build/reports/kvm-window-failure.txt 2>&1 || true
+  timeout 10s adb shell dumpsys power > build/reports/kvm-power-failure.txt 2>&1 || true
+  timeout 10s adb shell dumpsys activity activities > build/reports/kvm-activity-failure.txt 2>&1 || true
+  timeout 10s adb logcat -d -v raw -s ViNextKvm:I AndroidRuntime:E '*:S' > build/reports/kvm-focus.log 2>&1 || true
+  python3 scripts/annotate_ci_failure.py --metrics build/reports/kvm-focus.log || true
+  python3 - <<'PY' || true
+from pathlib import Path
+import re
+lines = []
+for name in ('window', 'power', 'activity'):
+    path = Path(f'build/reports/kvm-{name}-failure.txt')
+    lines.extend(line.strip() for line in path.read_text(errors='replace').splitlines()
+                 if re.search(r'mCurrentFocus|mFocusedApp|mTopFocusedDisplayId|mWakefulness=|'
+                              r'mIsPowered=|mScreenOffTimeoutSetting=|mResumedActivity|'
+                              r'topResumedActivity|KeyguardShowing|mShowingLockscreen', line))
+text = 'Device dump after failure (may include teardown state):\n' + '\n'.join(lines[:20])
+print('::notice::' + text[:5000].replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
+PY
+  exit "$rc"
+}
+trap 'report_failure "$?" "$LINENO" "$BASH_COMMAND"' ERR
+trap cleanup EXIT
 adb wait-for-device
+# The runner sends MENU at boot, but the build can outlast the default screen
+# timeout and battery-unplug injection defeats "stay on while charging". Keep
+# only this disposable fixture awake; restore its original setting on exit.
+ORIGINAL_SCREEN_OFF_TIMEOUT="$(adb shell settings get system screen_off_timeout | tr -d '\r')"
+[[ "$ORIGINAL_SCREEN_OFF_TIMEOUT" = null || "$ORIGINAL_SCREEN_OFF_TIMEOUT" =~ ^[0-9]+$ ]]
+adb shell settings put system screen_off_timeout 2147483647
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard
+echo "::notice::Emulator input fixture: screen timeout saved ($ORIGINAL_SCREEN_OFF_TIMEOUT); wake/unlock requested; instrumentation asserts actual readiness"
 gradle -p android :app:installDebug :plugin:installDebug :app:assembleDebugAndroidTest --no-daemon --stacktrace 2>&1 | tee build/reports/kvm-build.log
 echo "::notice::NDK/debug Core + GuardPlugin + instrumentation APKs built and installed"
 SDK="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
@@ -39,6 +84,8 @@ adb shell dumpsys battery set temp 364
 gradle -p android :app:connectedDebugAndroidTest \
   -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true \
   --no-daemon --stacktrace 2>&1 | tee build/reports/kvm-gradle.log
+adb logcat -d -v raw -s ViNextKvm:I '*:S' > build/reports/kvm-focus.log
+python3 scripts/annotate_ci_failure.py --metrics build/reports/kvm-focus.log
 python3 scripts/check_test_results.py 'android/app/build/outputs/androidTest-results/connected/**/TEST-*.xml' \
   --require-class com.vinext.tactile.TactileInstrumentedTest --minimum-tests 5 \
   --require-class-count com.vinext.tactile.TactileInstrumentedTest=5 \

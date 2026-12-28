@@ -1,8 +1,42 @@
 # Kiểm toán nâng cấp ViNext Tactile v2.2.0
 
-> **NGHIỆM THU CI: PASS toàn bộ gate kiểm thử và Release Audit.** Run52324200935 trên code commit `be39de56932e760bfa2969d1ee6c7437032d1d00` hoàn tất SUCCESS: Robolectric103/103,0 lỗi,0 skipped; Tier1 và cả hai KVM API31/35 PASS. Đã dùng đúng1/1 run mới được cấp phép. Đủ điều kiện bàn giao để người dùng xem xét Merge vào main; agent chưa merge hay phát hành APK. Production signing/release chỉ chạy trên main với secret của người bảo trì.
+> **Nguồn trạng thái hiện tại: [checks của PR#5](https://github.com/BachDaThan/vinext-tactile/pull/5/checks).** Lượt PR52327683148 sau run xanh bên dưới bị lỗi focus ở KVM API35; không dùng kết quả run cũ để coi PR hiện tại xanh. Người dùng cấp phép sửa focus và đúng1 vòng CI mới; kế hoạch và phạm vi ở đầu báo cáo, kết quả cuối được ghi trong PR#5 để không push tài liệu gây thêm vòng CI. Agent chưa merge main hay phát hành APK; production signing/release vẫn chỉ trên main.
 
-## Kết quả xanh cuối cùng — `be39de5` (2026-12-28)
+## PR#5: sửa tiền điều kiện màn hình/focus, đúng1 vòng mới (2026-12-28)
+
+### Bằng chứng trước khi sửa
+
+- [PR run52327683148](https://github.com/BachDaThan/vinext-tactile/actions/runs/52327683148), head `bdee5a4`, **FAILURE**: Tier1 PASS, Robolectric103/103 (V22036/36,0 lỗi/skip) và Release Audit PASS, KVM31 PASS; **KVM35 FAIL** tại assertion `Touch window must own focus before OS injection`. Đây không phải regression attach Auto-Eco ở Tier2; Android/NDK/APK build của KVM35 đã PASS.
+- Annotations không có dump WindowManager/Power/Activity tại thời điểm focus mất. Log/artifact download từ máy chủ lưu trữ ngoài GitHub trả EOF trong sandbox; không suy đoán cửa sổ/dialog cụ thể, không gọi đây là lỗi emulator ngẫu nhiên đã được chứng minh.
+- `ActivityScenario` core1.6.1 chỉ đợi lifecycle, không hứa wake/unlock hoặc window focus. `android-emulator-runner@v2` gửi MENU một lần sau boot rồi bỏ ngỏ thời gian build/setup; AOSP API35 có mặc định screen-off60s, stay-on=false. Script cũ còn `dumpsys battery unplug`, nên không thể dựa vào trạng thái cắm sạc giữ sáng. Test thiếu hợp đồng **interactive + unlocked + resumed + attached/visible + real window focus**, không chỉ thiếu thời gian chờ.
+- Không có bằng chứng lỗi production service/ripple từ assertion trước injection này; không thay thermal/permission/overlay runtime để làm xanh.
+
+### So sánh trước khi viết code (bốn góc nhìn)
+
+| Phương án | Ascetics: CPU/RAM | Expansionists: nhiệt/pin | Wardens: treo/độ đúng/input | Synthesists: tích hợp/quyết định |
+|---|---|---|---|---|
+| A: tăng sleep/timeout hoặc retry test tới xanh | Thời gian CI lớn, không xác định | Không sửa tiền điều kiện display | Có thể vẫn chờ cửa sổ bị khóa; retry che race | **Loại**, không rerun mù |
+| B: bỏ assert focus, dispatchTouchEvent trực tiếp, ép callback focus hoặc tắt GuardPlugin | Rẻ nhưng không kiểm OS | Không kiểm hệ thống thật | Vượt InputDispatcher, mất yêu cầu22 OS samples/JNI | **Loại** |
+| C: thêm SHOW_WHEN_LOCKED/TURN_SCREEN_ON/wakelock vào Activity production | Thêm trạng thái runtime | Thay pin/khóa màn hình người dùng không cần thiết | Che setup CI bằng thay sản phẩm | **Loại** |
+| D: fixture CI lưu/khôi phục timeout màn hình, wake/unlock thật; test đợi hợp đồng đầy đủ hữu hạn, chủ động sleep/wake để regression và giữ22 mẫu OS + JNI; dump khi fail | Poll chỉ trong test, deadline hữu hạn; không thư viện mới | Timeout chỉ trên emulator, restore khi thoát; KEEP_SCREEN_ON chỉ View test | Fail-closed, không tắt service/quyền/kiểm tra; có bằng chứng state, focus, event receipt | **Chọn D** |
+
+### Kế hoạch kiểm chứng và ngân sách
+
+Giữ nguyên5 tests instrumented +1 replay39,2°C trên mỗi API31/35,103/36 gate Robolectric, toàn bộ Tier1 và release audit. Chủ động dùng KEYCODE_SLEEP trong ca cảm ứng để xác nhận state chưa sẵn sàng; wake/dismiss keyguard qua shell, đợi thật trước khi inject22 SOURCE_TOUCHSCREEN samples. Không tự đặt `hasWindowFocus`, không dùng requestFocus của View thay focus hệ điều hành.
+
+Người dùng cho phép **đúng1 vòng mới**. Vì PR đang mở, chỉ push một commit sửa sẽ tự kích hoạt `pull_request/synchronize`; lượt đó tính1/1, không dispatch/rerun thêm. Sau kết quả chỉ cập nhật mô tả/comment PR (không push thêm tài liệu hoặc code để tránh tạo vòng thứ hai). Local chỉ có native/Python/Node, không có JDK/Gradle/SDK/KVM; không ghi portable/static PASS là Android PASS. Trước khi push sẽ ghi kiểm local dưới mục này; bằng chứng Android cuối xem link checks/comment PR#5.
+
+### Bản vá đã kiểm local trước push
+
+- `TactileInstrumentedTest`: wake/unlock trước và sau mỗi ca; `TouchWindowState` lấy PowerManager/KeyguardManager/lifecycle/focus/attachment/visible bounds thật, chờ hữu hạn12s. Trong ca thermal+touch, xác nhận trước sleep, thực hiện KEYCODE_SLEEP, assert state không-ready, đánh thức/mở keyguard, đợi focus lại rồi inject đủ22 mẫu gốc. Có assertion toàn bộ tọa độ trong View, đủ22 receipt và JNI,0 genuine drop/watchdog; log4 pha có API thực tế. Không gọi focus/attach callback hoặc listener trực tiếp.
+- `run_kvm_tests.sh`: lưu setting screen-off timeout (hoặc trạng thái chưa đặt), đặt tạm tối đa chỉ trên emulator rồi restore trong EXIT cleanup (mỗi lệnh cleanup/diagnostic hữu hạn). Battery unplug và ngưỡng nhiệt không đổi. ERR trap giữ nguyên exit failure, không rerun; lấy dump WindowManager/Power/Activity và tag log instrumentation. Dump sau teardown được ghi rõ không phải snapshot tại assertion; assertion mang last-state thật ngay trước failure.
+- Annotations focus là notice bị giới hạn20 dòng/2000 ký tự, escape `%`/newline; không tham gia result gate. Hai regression thêm dùng fixture log/XML thật của parser, không mock app;12 report/annotation regressions +11 release-parser regressions PASS.
+- **Local thực thi:** `make validate` PASS **0,101s**, `make test` PASS **9,065s**; BS-1..11,0 allocation, engine2536 B, Node3962, các test ABI C11/C++ đều PASS. Đây là runner sandbox, không phải latency điện thoại. Log local `build/reports/focus-repair/local-validation.log` là artifact tạm không commit.
+- **Static:**41 Kotlin files parse không lỗi (không phải Kotlin compile), tất cả shell/Python syntax và YAML PASS;103/36/5+1 gates, main-only/all-tier release guard giữ nguyên. Không có Java/Gradle/adb/SDK/KVM local, nên Android build/test cần vòng CI của PR. Không sửa production Android/Plugin/native/assets/Gradle/workflow.
+
+Nguồn đọc: [ActivityScenario core1.6.1](https://github.com/android/android-test/blob/axt_06_26_2024/core/java/androidx/test/core/app/ActivityScenario.java), [InstrumentationActivityInvoker cùng release](https://github.com/android/android-test/blob/axt_06_26_2024/core/java/androidx/test/core/app/InstrumentationActivityInvoker.java), [emulator runner v2](https://github.com/ReactiveCircus/android-emulator-runner/blob/v2/src/emulator-manager.ts), [AOSP35 defaults](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-15.0.0_r1/packages/SettingsProvider/res/values/defaults.xml). Source chứng minh thiếu tiền điều kiện, không thay thế snapshot nguyên nhân chính xác của lượt cũ hay kiểm chứng runtime bản sửa.
+
+## Lịch sử: run xanh `be39de5` trước khi mở PR (2026-12-28)
 
 [GitHub Actions run52324200935](https://github.com/BachDaThan/vinext-tactile/actions/runs/52324200935), workflow `android`, nhánh `arena/bda1193c-vinext-tactile`, đúng SHA **`be39de56932e760bfa2969d1ee6c7437032d1d00`**: **completed / SUCCESS**. Chỉ dispatch một run cho lần cấp phép sửa attach này, không rerun job/workflow. Các cập nhật sau kết quả xanh chỉ là tài liệu, không đổi test/production code so với SHA đã chạy.
 
@@ -45,7 +79,7 @@ Bằng chứng trên **cả4 API26/30/31/35**, được xuất từ system-out c
 - [Tier2 job161826345672](https://github.com/BachDaThan/vinext-tactile/actions/runs/52324200935/job/161826345672):103/103,36/36,8 lifecycle observations và APK audit PASS; [artifact XML/logs/aapt dumps](https://github.com/BachDaThan/vinext-tactile/actions/runs/52324200935/artifacts/18061398449).
 - [Tier1 artifact](https://github.com/BachDaThan/vinext-tactile/actions/runs/52324200935/artifacts/18062171786), [KVM31 artifact](https://github.com/BachDaThan/vinext-tactile/actions/runs/52324200935/artifacts/18061708057), [KVM35 artifact](https://github.com/BachDaThan/vinext-tactile/actions/runs/52324200935/artifacts/18062642136). Metadata các artifact chưa expired lúc ghi báo cáo; số liệu đã đối chiếu qua API job steps/annotations, không chỉ nhìn overall xanh.
 
-**Kết luận:** hai blocker Tier2 đã đóng trong phạm vi CI được yêu cầu. Có thể bàn giao để **người dùng** xem xét Merge và phát hành v2.2.0 theo pipeline main-only. Agent không mở PR gây thêm run, không merge main, không tự publish APK hay xoay khóa ký. Chưa kiểm thử M51 vật lý và chưa dùng secret production trong run nhánh; các giới hạn phần cứng/OEM ở dưới vẫn giữ nguyên. Các run FAILURE sau mục này là lịch sử, không phải trạng thái code `be39de5` hiện tại.
+**Kết luận tại mốc run52324200935 (không thay kết quả PR mới):** hai blocker Tier2 đã đóng trong phạm vi CI khi đó. Ở mốc này đã bàn giao để **người dùng** xem xét Merge và phát hành v2.2.0 theo pipeline main-only; lượt PR sau đó phát hiện blocker KVM35 riêng được ghi ở đầu báo cáo. Agent không mở PR gây thêm run, không merge main, không tự publish APK hay xoay khóa ký. Chưa kiểm thử M51 vật lý và chưa dùng secret production trong run nhánh; các giới hạn phần cứng/OEM ở dưới vẫn giữ nguyên. Các run FAILURE sau mục này là lịch sử, không phải trạng thái code `be39de5` hiện tại.
 
 ## Sửa nguyên nhân attach và ngân sách1 run mới (2026-12-28)
 
@@ -326,7 +360,7 @@ GCC 12.2.0, Node 22.22.3, Python 3.11.2. Số ns/µs không phải p99, không p
 
 ### Trạng thái nghiệm thu hiện tại
 
-Run52324200935 trên `be39de5` đã đóng blocker attach:103/103 Robolectric,36/36 V220, Release Audit, Tier1 và cả hai KVM đều PASS, không skip test. Không còn blocker CI đã nêu trong phạm vi yêu cầu. Có thể bàn giao cho người dùng quyết định Merge; production signing/publish cần pipeline trên main và secret ký hiện hữu, chưa được chạy trong phiên này. Chưa có phép đo/kiểm thử M51 vật lý; emulator không thay thế xác nhận phần cứng/OEM. Sau CI xanh chỉ sửa tài liệu kết quả, không đổi code/test, không chạy CI thêm ngoài1 lượt được phép.
+Xem [checks PR#5](https://github.com/BachDaThan/vinext-tactile/pull/5/checks) và kết luận/comment vòng sửa focus:103/103 và Release Audit xanh không đủ nếu một KVM còn đỏ. Run52324200935 là baseline lịch sử, không ghi đè FAILURE của PR52327683148. Bản sửa tiền điều kiện display/focus chỉ được phép một lượt synchronize CI mới; kết quả cuối ghi vào PR để không tạo lượt ngoài ngân sách. Chỉ người dùng quyết định merge sau khi mọi gate thực sự xanh. Chưa có test M51 vật lý hoặc production signing/publish trong phiên này.
 
 ## Danh sách tệp thay đổi / thêm
 
