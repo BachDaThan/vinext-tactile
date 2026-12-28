@@ -1,8 +1,39 @@
 # Kiểm toán nâng cấp ViNext Tactile v2.2.0
 
-> **Bàn giao sau đủ2/2 run của đợt sửa Tier2: CHƯA ĐỦ ĐIỀU KIỆN MERGE.** Release audit đã PASS trên APK thật, Tier1 và cả hai KVM PASS. CI cuối run52315570547 tại `3b8b3ef` vẫn có99/103 Robolectric PASS, 4 FAIL, 0 skipped: đã qua điểm NPE nhưng chưa attach overlay trong môi trường LEGACY. Bản sửa visibility property sau run này đã bổ sung, chỉ qua kiểm tra local/static, **chưa có Android/CI xác nhận**. Không dispatch lượt3, không merge main, không phát hành APK.
+> **Kiểm chứng cuối trên `26018b4`: FAILURE — CHƯA ĐỦ ĐIỀU KIỆN MERGE/PHÁT HÀNH.** Đã chạy đúng1/1 lượt mới được cấp phép: run52320834405. Tier1, Release Audit và KVM API31/35 PASS; Robolectric vẫn99/103 PASS, 4 FAIL, 0 skipped. Bật visibility property chưa giải quyết được assertion attach overlay. Không có kết quả xanh100%, không rerun, không merge main, không phát hành APK.
 
-## Đợt sửa Tier2 được cấp phép tiếp (2026-12-28)
+## Lượt xác nhận duy nhất trên `26018b4` (2026-12-28)
+
+Người dùng cấp phép **đúng một vòng GitHub Actions** để kiểm chứng commit `26018b40d170cef4613b2e1078f4e22ae4b489b5` trên `arena/bda1193c-vinext-tactile`. Trước dispatch đã kiểm tra local HEAD, origin tip và working tree sạch đúng commit này; main-only publish guard và dependency cả3 tầng không đổi. [Run52320834405](https://github.com/BachDaThan/vinext-tactile/actions/runs/52320834405) đã hoàn tất, **overall FAILURE**. Ngân sách1/1 đã dùng hết; không rerun job/workflow, không dispatch thêm.
+
+| Gate thực thi | Kết quả thực tế trên `26018b4` |
+|---|---|
+| Tier1 native/Clang/DSL/Wasm/BS-1..11 | **PASS** (38s); engine2536 B; BS-11 cả hai mode0/70 real_block; Node3962; runner104,8 ns/event và VM184,2 ns/call (không phải số đo M51) |
+| JDK17 PKCS12 regression | **PASS**; không xác minh khóa production |
+| Robolectric API26/30/31/35 | **103 execution: 99 PASS / 4 FAIL / 0 skipped**, complete; riêng V220 đủ36 execution:32 PASS / 4 FAIL. Gate vẫn FAIL, không hạ yêu cầu103/36 |
+| Hai release variants + APK audit | **PASS**; Core2.070.152 B, GuardPlugin23.537 B; cả hai versionCode6/versionName2.2.0; cùng chứng thư ký CI tạm; Core4 ABI, assets byte-identical v220; zipalign16KB; Plugin <300KB/no native/no INTERNET/window-content=false |
+| KVM API31 toàn job | **PASS** (5m28s):5/5 suite +1/1 replay39,2°C, 0 lỗi/skip; OS-input/AFK/pickup/cùng PID/foreground service PASS |
+| KVM API35 toàn job | **PASS** (4m20s):5/5 suite +1/1 replay39,2°C, 0 lỗi/skip; host scenarios tương tự PASS |
+| Production release/publish | **SKIPPED đúng main-only guard**; không merge, không dùng secret production, không publish. Không được tính skipped job này là production-signing PASS |
+
+### Blocker đã được xác nhận vẫn còn, không chỉ là chưa chạy thử
+
+Cả bốn execution của `V220ThermalProtectionRobolectricTest.foregroundServiceActuallyRemovesEcoOverlayAndRestoresUserPreference` đều báo:
+
+```text
+java.lang.AssertionError: Restored production view must attach to WindowManager
+at com.vinext.tactile.V220ThermalProtectionRobolectricTest
+    .foregroundServiceActuallyRemovesEcoOverlayAndRestoresUserPreference
+    (V220ThermalProtectionRobolectricTest.kt:300)
+```
+
+Không còn NPE tại điểm đọc protection cũ, nhưng **toàn ca vẫn FAIL** và những assertion VSync/detach ở sau điểm dừng này chưa được nghiệm thu bằng ca đó. Run thực tế bác bỏ việc coi `robolectric.areWindowsMarkedVisible=true` là bản sửa đầy đủ. Nguồn framework giải thích một điều kiện visibility, không đủ xác định nguyên nhân duy nhất của attach failure; vẫn cần chẩn đoán lifecycle WindowManager/ViewRoot/traversal. KVM PASS không thay thế ca Robolectric đang lỗi hoặc chứng minh toàn bộ restore lifecycle đã đúng.
+
+Bằng chứng đã đọc từ job steps/annotations GitHub API: [Tier2 job161814931997](https://github.com/BachDaThan/vinext-tactile/actions/runs/52320834405/job/161814931997), [artifact Tier2 XML/logs](https://github.com/BachDaThan/vinext-tactile/actions/runs/52320834405/artifacts/18061910203), [artifact KVM31](https://github.com/BachDaThan/vinext-tactile/actions/runs/52320834405/artifacts/18062340045), [artifact KVM35](https://github.com/BachDaThan/vinext-tactile/actions/runs/52320834405/artifacts/18060348626). Không thêm lần chạy local Android hay sửa code/test/config trong lượt xác nhận này; cập nhật sau CI chỉ là tài liệu kết quả.
+
+**Quyết định:** không ghi “xanh100%”, không khuyến nghị Merge. Đã dừng đúng1 run được phép. Cần sửa và xác minh lỗi attach còn lại trước khi đủ điều kiện merge/phát hành; không chỉ rerun nguyên commit để giả định sẽ PASS. Các kết quả lịch sử bên dưới không phải trạng thái nghiệm thu hiện tại.
+
+## Đợt sửa Tier2 trước lượt xác nhận đơn (2026-12-28)
 
 ### So sánh phương án trước khi sửa
 
@@ -72,7 +103,7 @@ Lượt2 còn4 lỗi ở assertion `Restored production view must attach to Wind
 - [ShadowWindowManagerGlobalTest4.14.1](https://github.com/robolectric/robolectric/blob/robolectric-4.14.1/robolectric/src/test/java/org/robolectric/shadows/ShadowWindowManagerGlobalTest.java): upstream bật `robolectric.areWindowsMarkedVisible=true` trong setup.
 - [AAPT2 ResourceValues Android16](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-16.0.0_r1/tools/aapt2/ResourceValues.cpp): decimal/hex/boolean được in theo kiểu dữ liệu, giải thích lỗi regex cũ; dump APK thực tế ở cả hai run mới đã xác nhận.
 
-Local sau property fix: `make validate && make test` PASS (`build/reports/authorized-ci-blockers/local-after-visibility-fix.log`), report-gate8 và release-parser11 PASS; 41 Kotlin parse, YAML/release guard/103+36 counts, shell/Python syntax, diff-check PASS. **Không có JDK/Gradle/SDK/adb local nên không có Android local result**; đây không phải bằng chứng103/103. Bản sửa scoped visibility chưa được Android/CI xác nhận, không thể ghi blocker test đã đóng.
+Local sau property fix: `make validate && make test` PASS (`build/reports/authorized-ci-blockers/local-after-visibility-fix.log`), report-gate8 và release-parser11 PASS; 41 Kotlin parse, YAML/release guard/103+36 counts, shell/Python syntax, diff-check PASS. **Không có JDK/Gradle/SDK/adb local nên không có Android local result**; đây không phải bằng chứng103/103. Tại thời điểm bàn giao đợt trước, bản sửa scoped visibility chưa được Android/CI xác nhận. Lượt xác nhận đơn trên26018b4 ghi ở đầu báo cáo sau đó đã xác nhận ca attach vẫn FAIL; blocker chưa đóng.
 
 **Quyết định bàn giao:** đã hết2/2 run, không dispatch/rerun tiếp. Cần xác minh bản sửa visibility bằng Gradle/Robolectric thực tế và một lượt CI được cấp phép mới để đạt103/103 cùng các gate còn lại. Chưa đề nghị Merge, chưa publish; không dùng kết quả Tier1/KVM/release audit để che4 lỗi unit tests.
 
@@ -224,7 +255,7 @@ GCC 12.2.0, Node 22.22.3, Python 3.11.2. Số ns/µs không phải p99, không p
 
 ### Điều kiện nghiệm thu còn thiếu ở trạng thái cuối
 
-Release audit/version metadata đã PASS ở cả hai run mới; không còn blocker này trên APK thật. Còn xác nhận bản sửa Robolectric LEGACY visibility property: CI cuối vẫn99/103, không phải103/103. Sau CI cuối, nhánh có thêm thay đổi test setup chứ không chỉ tài liệu; chưa có bằng chứng Android cho thay đổi đó. Chỉ sau khi lượt kiểm chứng được cấp phép tiếp theo đạt toàn bộ gate mới đủ điều kiện đề nghị merge main. Không có kiểm thử điện thoại M51 vật lý hoặc xác nhận secret ký production.
+Release audit/version metadata đã PASS trên APK thật. Lượt xác nhận52320834405 chạy đúng26018b4 đã kiểm chứng visibility property nhưng vẫn99/103, không phải103/103: còn4 lỗi attach WindowManager trênAPI26/30/31/35. Cần sửa/kiểm chứng lỗi này, không còn chỉ là chờ chạy thử property. Sau run này chỉ cập nhật tài liệu, không đổi code hay hạ assertions. Chỉ khi có kiểm chứng thực tế toàn bộ gate PASS mới đủ điều kiện đề nghị merge main; không có kiểm thử điện thoại M51 vật lý hoặc xác nhận secret ký production.
 
 ## Danh sách tệp thay đổi / thêm
 
