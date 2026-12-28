@@ -13,8 +13,14 @@ def summarize(patterns, required_classes=(), minimum_tests=1, required_counts=No
     result = dict(tests=0, failures=0, errors=0, skipped=0, report_files=len(paths))
     class_tests = {}
     diagnostics = []
+    observations = []
     for path in paths:
         root = ET.parse(path).getroot()
+        # Passive lifecycle evidence from the actual Android test. Never use
+        # stdout to compute counts/success, even when it contains pass-like text.
+        for output in root.iter("system-out"):
+            observations.extend(line.strip()[:1500] for line in (output.text or "").splitlines()
+                                if line.strip().startswith("[v220-overlay] "))
         for case in root.iter("testcase"):
             class_name = case.get("classname", "")
             class_tests[class_name] = class_tests.get(class_name, 0) + 1
@@ -36,6 +42,7 @@ def summarize(patterns, required_classes=(), minimum_tests=1, required_counts=No
             result["errors"] += int(case.find("error") is not None)
             result["skipped"] += int(case.find("skipped") is not None or case.get("status") in {"notrun", "skipped"})
     result["diagnostics"] = diagnostics[:20]
+    result["observations"] = observations[:20]
     result["class_tests"] = class_tests
     result["missing_classes"] = sorted(set(required_classes) - class_tests.keys())
     result["insufficient_classes"] = {
@@ -78,6 +85,8 @@ def main():
               ("tests", "passed", "hard_failures", "skipped", "incomplete", "class_tests", "insufficient_classes", "success")})))
         for diagnostic in result["diagnostics"]:
             print("::error::" + escape(diagnostic))
+        for observation in result["observations"]:
+            print("::notice::Lifecycle observation (not a result gate): " + escape(observation))
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(text + "\n")

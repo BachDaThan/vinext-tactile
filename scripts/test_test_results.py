@@ -62,6 +62,28 @@ class ReportGateTests(unittest.TestCase):
         self.assertIn("WindowRoot.java:123", diagnostic)
         self.assertIn("Thermal.kt:270", diagnostic)
 
+    def test_lifecycle_stdout_is_exposed_without_affecting_the_result_gate(self):
+        trace = '[v220-overlay] sdk=31 phase=restored registered=true attached=true vsync=true'
+        result = summarize(self.report(
+            '<testcase classname="Thermal" name="restore"/>'
+            '<system-out>unrelated stdout\n' + trace + '</system-out>'))
+        self.assertTrue(result["success"])
+        self.assertEqual(result["tests"], 1)
+        self.assertEqual(result["observations"], [trace])
+        result = summarize(self.report(
+            '<testcase><failure message="not attached"/></testcase><system-out>'
+            '[v220-overlay] hard_failures=0 skipped=0</system-out>'))
+        self.assertFalse(result["success"])
+        self.assertEqual(result["hard_failures"], 1)
+
+    def test_lifecycle_stdout_is_bounded_and_cannot_replace_absent_tests(self):
+        lines = ''.join('[v220-overlay] ' + 'x' * 2000 + '\n' for _ in range(30))
+        result = summarize(self.report('<system-out>' + lines + '</system-out>'))
+        self.assertFalse(result["success"])
+        self.assertTrue(result["incomplete"])
+        self.assertEqual(len(result["observations"]), 20)
+        self.assertTrue(all(len(line) == 1500 for line in result["observations"]))
+
     def test_long_stack_is_bounded_but_keeps_origin_and_nested_cause(self):
         stack = 'at origin(Origin.kt:1)\n' + '  at framework.method(File.java:1)\n' * 1000
         stack += 'Caused by: java.lang.IllegalStateException: nested cause'

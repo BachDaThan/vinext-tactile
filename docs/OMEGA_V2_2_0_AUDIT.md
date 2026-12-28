@@ -1,6 +1,32 @@
 # Kiểm toán nâng cấp ViNext Tactile v2.2.0
 
-> **Kiểm chứng cuối trên `26018b4`: FAILURE — CHƯA ĐỦ ĐIỀU KIỆN MERGE/PHÁT HÀNH.** Đã chạy đúng1/1 lượt mới được cấp phép: run52320834405. Tier1, Release Audit và KVM API31/35 PASS; Robolectric vẫn99/103 PASS, 4 FAIL, 0 skipped. Bật visibility property chưa giải quyết được assertion attach overlay. Không có kết quả xanh100%, không rerun, không merge main, không phát hành APK.
+> **Trạng thái hiện tại: đang sửa đồng bộ traversal trong test khôi phục overlay.** Người dùng cấp phép1 run mới sau khi sửa, trên cùng nhánh. Chưa dispatch run này lúc ghi kế hoạch. Bằng chứng mới nhất vẫn là26018b4:99/103 Robolectric,4 FAIL,0 skipped; không ghi xanh trước khi có kết quả thực tế. Không merge main/publish.
+
+## Sửa nguyên nhân attach và ngân sách1 run mới (2026-12-28)
+
+### Kiểm tra trực tiếp trước khi sửa
+
+- Test260–310: lượt poll mới đã chạy, `autoEco` đã false, `rippleOverlay` không null, `renderingEnabled` true trước assertion attach. Vì vậy điều kiện khôi phục trong service đã được kích hoạt; không được đổi ngưỡng/hysteresis production để né assertion.
+- `TactileOverlayService.thermalPollRunnable` cập nhật `autoEcoActive` rồi gọi `syncOverlayViews`; `showRippleOverlay` tạo View, lưu field và gọi `windowManager.addView`. `removeRippleOverlay` tắt rendering/callback, gọi removeView rồi xóa field. Không có callback attach thủ công trong production.
+- Robolectric4.14.1 `ShadowWindowManagerImpl.addView` **vừa ghi danh sách vừa delegate `@Direct` tới addView thật**, không phải stub chỉ ghi danh sách. AOSP WindowManagerGlobal gọi `ViewRootImpl.setView`; `requestLayout` đặt traversal barrier/callback; `dispatchAttachedToWindow` xảy ra trong `performTraversals`, không bắt buộc đồng bộ ngay sau addView.
+- `ShadowPausedLooper.idleFor` chỉ tiến tới các Message đã hẹn và cuối khoảng chờ, rồi idle thêm một lần. VSync đang PAUSED được lên lịch qua clock listener của `ShadowDisplayEventReceiver`, không nhất thiết là một Message sẵn có. Do đó **một lần idleFor48ms không tương đương3 frame16ms**. Nếu poll khôi phục ở lần idle cuối, traversal mới vẫn chờ VSync sau thời điểm kết thúc. Comment3-frame trong helper cũ sai giả định; property visibility không sửa được thứ tự này.
+
+### So sánh phương án trước khi triển khai
+
+| Phương án | Ascetics: CPU/RAM | Expansionists: nhiệt/pin | Wardens: treo/sai kiểm chứng | Synthesists / quyết định |
+|---|---|---|---|---|
+| A: chỉ assert View khác null hoặc bỏ attach/VSync | Nhẹ | Không xác nhận Eco thật | Mất ý nghĩa window lifecycle | **Loại** |
+| B: tự gọi dispatch/onAttachedToWindow hoặc custom shadow ép attach | Thêm mô phỏng riêng | Không xác minh runtime | Tạo PASS giả, tách khỏi WindowManager thật | **Loại** |
+| C: một lần idleFor dài hơn hoặc drain đến hết task | Thời gian không xác định | Không cần cho production | Chờ dài vẫn có thể kết thúc ở lúc addView; drain vô hạn treo vì poll/VSync tự post | **Loại** |
+| D: chờ từng pha bằng các tick16ms có giới hạn, kiểm registration/parent và attach thật | Chỉ test, tối đa8 tick/pha | Không đổi polling/thermal/VSync APK | Fail-closed, có giới hạn; cả callback attach/detach đi qua ViewRoot thật | **Chọn** |
+
+Bản sửa sẽ giữ103 execution và9×4 V220; không skip/hạ assertions. Thêm bằng chứng WindowManager registry và log lifecycle theo API, tách rõ restored-registered khỏi attached; giữ gỡ/khôi phục/gỡ lần nữa, saved preference và VSync. Production không cần thay để sửa lỗi chờ test. Local không có JDK/Gradle/SDK nên chỉ portable/static trước khi dùng đúng1 CI run mới.
+
+Bản sửa đã chuẩn bị: helper chờ condition qua từng tick16ms, tối đa8 tick/pha; assert registration + ViewRoot parent trước khi chờ attach, assert remove-registration + detach/VSync off khi Eco trở lại. JUnit XML chỉ bổ sung observation có giới hạn để hiện bằng chứng lifecycle qua annotations; stdout không tham gia tính PASS/FAIL/count, có regression chống stdout giả `hard_failures=0` che XML failure/missing.
+
+Kiểm local trước dispatch: `make validate && make test` PASS;10 report-gate regressions và11 release-parser regressions PASS;41 Kotlin parse, YAML/main-only release/dependencies/103+36 gates/shell/Python/diff checks PASS. Không đổi production code hay workflow; chưa có kết quả Android của bản sửa này.
+
+Nguồn đối chiếu chính xác: [ShadowWindowManagerImpl4.14.1](https://github.com/robolectric/robolectric/blob/robolectric-4.14.1/shadows/framework/src/main/java/org/robolectric/shadows/ShadowWindowManagerImpl.java), [ShadowPausedLooper4.14.1](https://github.com/robolectric/robolectric/blob/robolectric-4.14.1/shadows/framework/src/main/java/org/robolectric/shadows/ShadowPausedLooper.java), [ShadowDisplayEventReceiver4.14.1](https://github.com/robolectric/robolectric/blob/robolectric-4.14.1/shadows/framework/src/main/java/org/robolectric/shadows/ShadowDisplayEventReceiver.java), AOSP [ViewRootImpl API26](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-8.0.0_r36/core/java/android/view/ViewRootImpl.java) / [API35](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-15.0.0_r1/core/java/android/view/ViewRootImpl.java). Không coi source evidence hay portable PASS là Android PASS; lượt CI duy nhất sẽ kiểm chứng.
 
 ## Lượt xác nhận duy nhất trên `26018b4` (2026-12-28)
 

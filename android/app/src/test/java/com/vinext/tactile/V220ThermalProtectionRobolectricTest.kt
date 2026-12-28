@@ -12,8 +12,10 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.os.Vibrator
 import android.view.MotionEvent
+import android.view.WindowManager
 import androidx.test.core.app.ApplicationProvider
 import com.vinext.tactile.core.BackgroundDrainGuard
 import com.vinext.tactile.core.BatteryThermalWarningGate
@@ -43,9 +45,11 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowChoreographer
 import org.robolectric.shadows.ShadowPowerManager
 import org.robolectric.shadows.ShadowSettings
+import org.robolectric.shadows.ShadowWindowManagerImpl
 import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 
@@ -79,10 +83,9 @@ class V220ThermalProtectionRobolectricTest {
 
     @Before
     fun setUp() {
-        // Robolectric 4.14.1's LEGACY WindowSession omits ADD_FLAG_APP_VISIBLE
-        // by default. Opt in exactly as its upstream WindowManagerGlobal tests
-        // do, so real addView/traversal can attach the production overlay. This
-        // is framework setup, not a forced onAttachedToWindow callback.
+        // Use visible window flags, as the upstream WindowManagerGlobal tests
+        // do in LEGACY graphics. This does NOT synchronously attach a view:
+        // attachment still requires its real ViewRoot traversal on a later frame.
         previousWindowVisibility = System.setProperty("robolectric.areWindowsMarkedVisible", "true")
         // PAUSED Looper alone is insufficient: Robolectric otherwise advances
         // the clock on every posted vsync. A real self-reposting FrameCallback
@@ -269,44 +272,83 @@ class V220ThermalProtectionRobolectricTest {
         ShadowSettings.setCanDrawOverlays(true)
         battery(330, -700_000)
         val controller = Robolectric.buildService(TactileOverlayService::class.java).create()
-        // addView schedules a traversal synchronization barrier. With a paused
-        // Choreographer, idle() alone cannot reach that future vsync, so the
-        // synchronous Handler poll has not initialized status.protection yet.
-        // Run three bounded 16ms frames, not runToEndOfTasks (the real view and
-        // service both repost). Also require a NEW poll at every transition;
-        // a stale status must never make the lifecycle assertions pass.
+        val service = controller.get()
+        val mainLooper = shadowOf(Looper.getMainLooper())
+        // A single idleFor(48ms) is NOT three display frames. In PAUSED mode a
+        // vsync is a clock-listener event, not necessarily a queued Message.
+        // The final idle can run the poll that calls addView; that new ViewRoot
+        // still needs a subsequent frame to dispatch attachment. Observe each
+        // phase separately, ticking at most 8 real 16ms clock intervals/phase.
+        // Never force attach callbacks or drain the self-reposting service/view.
+        fun awaitFrameState(description: String, ready: () -> Boolean): Int {
+            mainLooper.idle()
+            repeat(8) { frames ->
+                if (ready()) return frames
+                mainLooper.idleFor(Duration.ofMillis(16))
+            }
+            val view = ReflectionHelpers.getField<TouchRippleOverlayView?>(service, "rippleOverlay")
+            assertTrue("$description; sdk=${Build.VERSION.SDK_INT}, nowMs=${SystemClock.uptimeMillis()}, " +
+                "nextVsyncMs=${ShadowChoreographer.getNextVsyncTime()}, " +
+                "polls=${TactileOverlayService.status.thermalPolls}, " +
+                "autoEco=${TactileOverlayService.status.protection?.autoEco}, " +
+                "parent=${view?.parent?.javaClass?.simpleName}, attached=${view?.isAttachedToWindow}, " +
+                "vsync=${view?.isVsyncRunning}", ready())
+            return 8
+        }
         fun runScheduledPoll(previousPolls: Long): ThermalProtectionState {
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(48))
-            val status = TactileOverlayService.status
-            assertTrue("A real service poll must run after the window traversal",
-                status.thermalPolls > previousPolls)
-            return requireNotNull(status.protection) { "Scheduled service poll did not publish protection" }
+            awaitFrameState("A NEW service poll must run after the window traversal") {
+                TactileOverlayService.status.thermalPolls > previousPolls
+            }
+            return requireNotNull(TactileOverlayService.status.protection) {
+                "Scheduled service poll did not publish protection"
+            }
         }
         try {
             val eco = runScheduledPoll(0L)
-            val service = controller.get()
+            val wm = requireNotNull(ReflectionHelpers.getField<WindowManager?>(service, "windowManager"))
+            val windows = Shadow.extract<ShadowWindowManagerImpl>(wm)
             assertTrue(TactileOverlayService.status.running)
             assertTrue(eco.autoEco)
             assertEquals(10_000L, eco.pollIntervalMs)
             assertNull(ReflectionHelpers.getField<TouchRippleOverlayView?>(service, "rippleOverlay"))
+            assertTrue("Eco must unregister its ripple window", windows.views.none { it is TouchRippleOverlayView })
             assertTrue("Eco must not overwrite the saved preference", cfg.rippleEnabled)
             var previousPolls = TactileOverlayService.status.thermalPolls
             battery(330, -100_000)
             service.onStartCommand(Intent(app, TactileOverlayService::class.java).setAction(TactileOverlayService.ACTION_SYNC), 0, 2)
             assertFalse(runScheduledPoll(previousPolls).autoEco)
-            val restored = ReflectionHelpers.getField<TouchRippleOverlayView>(service, "rippleOverlay")
+            val restored = requireNotNull(ReflectionHelpers.getField<TouchRippleOverlayView?>(service, "rippleOverlay"))
             assertNotNull(restored)
             assertTrue(restored.renderingEnabled)
+            assertTrue("Eco-off must call production WindowManager.addView", windows.views.contains(restored))
+            assertNotNull("addView must assign the real ViewRoot parent", restored.parent)
+            val attachedBefore = restored.isAttachedToWindow
+            val nextVsyncBefore = ShadowChoreographer.getNextVsyncTime()
+            val attachFrames = awaitFrameState("Restored production view must attach to WindowManager") {
+                restored.isAttachedToWindow
+            }
             assertTrue("Restored production view must attach to WindowManager", restored.isAttachedToWindow)
             assertTrue("Restored production view must restart VSync", restored.isVsyncRunning)
+            println("[v220-overlay] sdk=${Build.VERSION.SDK_INT} phase=restored " +
+                "registered=${windows.views.contains(restored)} parent=${restored.parent?.javaClass?.simpleName} " +
+                "attachedBefore=$attachedBefore nextVsyncBeforeMs=$nextVsyncBefore frameSteps=$attachFrames " +
+                "attached=${restored.isAttachedToWindow} vsync=${restored.isVsyncRunning}")
             previousPolls = TactileOverlayService.status.thermalPolls
             battery(330, -700_000)
             service.onStartCommand(Intent(app, TactileOverlayService::class.java).setAction(TactileOverlayService.ACTION_SYNC), 0, 3)
             assertTrue(runScheduledPoll(previousPolls).autoEco)
             assertNull(ReflectionHelpers.getField<TouchRippleOverlayView?>(service, "rippleOverlay"))
+            assertFalse("Eco must call production WindowManager.removeView", windows.views.contains(restored))
+            val detachFrames = awaitFrameState("Eco view must actually detach from WindowManager") {
+                !restored.isAttachedToWindow
+            }
             assertFalse("Removing Eco view must cancel its live frame callback", restored.isVsyncRunning)
             assertFalse("Eco view must actually detach from WindowManager", restored.isAttachedToWindow)
             assertTrue(cfg.rippleEnabled)
+            println("[v220-overlay] sdk=${Build.VERSION.SDK_INT} phase=eco-reentered " +
+                "registered=${windows.views.contains(restored)} frameSteps=$detachFrames " +
+                "attached=${restored.isAttachedToWindow} vsync=${restored.isVsyncRunning} " +
+                "preference=${cfg.rippleEnabled}")
         } finally { controller.destroy() }
         assertFalse(TactileOverlayService.status.running)
     }
