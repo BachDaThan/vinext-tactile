@@ -1,6 +1,7 @@
 package com.vinext.tactile.core
 
 import android.content.Context
+import com.vinext.tactile.BuildConfig
 import android.os.Handler
 import android.os.Looper
 import org.json.JSONObject
@@ -42,7 +43,7 @@ object OtaUpdateChecker {
                     connectTimeout = 6000
                     readTimeout = 6000
                     setRequestProperty("Accept", "application/vnd.github+json")
-                    setRequestProperty("User-Agent", "ViNext-Tactile/2.0.0")
+                    setRequestProperty("User-Agent", "ViNext-Tactile/${BuildConfig.VERSION_NAME}")
                 }
                 val body = conn.inputStream.use { input ->
                     val out = ByteArrayOutputStream()

@@ -271,7 +271,7 @@ class DashboardFragment : Fragment() {
                 btnInstallPlugin.text = getString(R.string.install_plugin_btn)
             }
             else -> {
-                tvPluginStatus.text = "Guard Plugin: Chưa cài — Đang bảo vệ bằng Đảo cực OLED 33ms + Rollback lõi C11"
+                tvPluginStatus.text = "Guard Plugin: Chưa cài — HeatGuard + Rollback; tự bảo vệ không chớp. Cần Plugin để gửi Safe-Null 1ms."
                 btnInstallPlugin.text = getString(R.string.install_plugin_btn)
             }
         }

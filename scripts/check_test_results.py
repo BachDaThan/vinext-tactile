@@ -8,15 +8,16 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
-def summarize(patterns, required_classes=(), minimum_tests=1):
+def summarize(patterns, required_classes=(), minimum_tests=1, required_counts=None):
     paths = sorted({path for pattern in patterns for path in glob.glob(pattern, recursive=True)})
     result = dict(tests=0, failures=0, errors=0, skipped=0, report_files=len(paths))
-    classes = set()
+    class_tests = {}
     diagnostics = []
     for path in paths:
         root = ET.parse(path).getroot()
         for case in root.iter("testcase"):
-            classes.add(case.get("classname", ""))
+            class_name = case.get("classname", "")
+            class_tests[class_name] = class_tests.get(class_name, 0) + 1
             result["tests"] += 1
             for tag in ("failure", "error"):
                 detail = case.find(tag)
@@ -27,12 +28,28 @@ def summarize(patterns, required_classes=(), minimum_tests=1):
             result["errors"] += int(case.find("error") is not None)
             result["skipped"] += int(case.find("skipped") is not None or case.get("status") in {"notrun", "skipped"})
     result["diagnostics"] = diagnostics[:20]
-    result["missing_classes"] = sorted(set(required_classes) - classes)
+    result["class_tests"] = class_tests
+    result["missing_classes"] = sorted(set(required_classes) - class_tests.keys())
+    result["insufficient_classes"] = {
+        name: {"actual": class_tests.get(name, 0), "required": count}
+        for name, count in (required_counts or {}).items() if class_tests.get(name, 0) < count
+    }
     result["hard_failures"] = result["failures"] + result["errors"]
-    result["incomplete"] = not paths or result["tests"] < minimum_tests or bool(result["missing_classes"])
+    result["incomplete"] = not paths or result["tests"] < minimum_tests or bool(result["missing_classes"]) or bool(result["insufficient_classes"])
     result["passed"] = result["tests"] - result["failures"] - result["errors"] - result["skipped"]
     result["success"] = not (result["hard_failures"] or result["skipped"] or result["incomplete"])
     return result
+
+
+def class_count(value):
+    try:
+        name, raw_count = value.rsplit("=", 1)
+        count = int(raw_count)
+        if not name or count < 1:
+            raise ValueError
+        return name, count
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("expected nonempty CLASS=POSITIVE_COUNT") from error
 
 
 def main():
@@ -40,15 +57,17 @@ def main():
     parser.add_argument("patterns", nargs="+")
     parser.add_argument("--require-class", action="append", default=[])
     parser.add_argument("--minimum-tests", type=int, default=1)
+    parser.add_argument("--require-class-count", action="append", type=class_count, default=[],
+                        metavar="CLASS=COUNT", help="minimum executions in this class, not unrelated suites")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
-    result = summarize(args.patterns, args.require_class, args.minimum_tests)
+    result = summarize(args.patterns, args.require_class, args.minimum_tests, dict(args.require_class_count))
     text = json.dumps(result, ensure_ascii=False, indent=2)
     print(text)
     if "GITHUB_ACTIONS" in __import__("os").environ:
         from annotate_ci_failure import escape
         print("::notice::JUnit result: " + escape(json.dumps({key: result[key] for key in
-              ("tests", "passed", "hard_failures", "skipped", "incomplete", "success")})))
+              ("tests", "passed", "hard_failures", "skipped", "incomplete", "class_tests", "insufficient_classes", "success")})))
         for diagnostic in result["diagnostics"]:
             print("::error::" + escape(diagnostic))
     if args.out:

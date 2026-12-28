@@ -102,7 +102,13 @@ class TouchRippleOverlayView @JvmOverloads constructor(
 
     fun recordMotionEvent(event: MotionEvent) {
         if (!renderingEnabled) return
-        predictor?.record(event)
+        try {
+            predictor?.record(event)
+        } catch (_: RuntimeException) {
+            // Optional predictor: the native filter still processes the event.
+        } catch (_: LinkageError) {
+            // OEM lacks the platform predictor implementation.
+        }
         val tsUs = SystemClock.elapsedRealtimeNanos() / 1000L
         val action = when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> 0
@@ -129,7 +135,14 @@ class TouchRippleOverlayView @JvmOverloads constructor(
             predX = outBuf[4]
             predY = outBuf[5]
 
-            predictor?.predict()?.let { predicted ->
+            val platformPrediction = try {
+                predictor?.predict()
+            } catch (_: RuntimeException) {
+                null
+            } catch (_: LinkageError) {
+                null
+            }
+            platformPrediction?.let { predicted ->
                 predX = (predX + predicted.x) * 0.5f
                 predY = (predY + predicted.y) * 0.5f
                 predicted.recycle()

@@ -1,4 +1,5 @@
 import java.io.File
+import java.time.Duration
 import java.util.Base64
 
 plugins {
@@ -151,7 +152,14 @@ dependencies {
 }
 
 tasks.withType<Test>().configureEach {
+    // Keep unavailable framework downloads or a wedged test from consuming the
+    // whole CI job before its diagnostic/report-upload steps can run.
+    timeout.set(Duration.ofMinutes(12))
+    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+    systemProperty("sun.net.client.defaultConnectTimeout", "20000")
+    systemProperty("sun.net.client.defaultReadTimeout", "60000")
     testLogging {
+        showStandardStreams = true
         events("started", "skipped", "failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
     }

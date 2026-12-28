@@ -14,6 +14,7 @@ import android.widget.Toast
 import androidx.fragment.app.Fragment
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.materialswitch.MaterialSwitch
+import com.vinext.tactile.BuildConfig
 import com.vinext.tactile.R
 import com.vinext.tactile.ViNextTactileApp
 import com.vinext.tactile.core.ForegroundGameMonitor
@@ -191,7 +192,7 @@ class TuningFragment : Fragment() {
         val r = HardwareProfiler.scan(ctx, cfg.detectedMaxPointers)
 
         tvHwReport.text = buildString {
-            appendLine("ViNext Tactile v2.0.0 (ABI 2)")
+            appendLine("ViNext Tactile v${BuildConfig.VERSION_NAME} (ABI 2)")
             appendLine("Android SDK: API ${r.sdkInt} (hỗ trợ 26–36)")
             appendLine("Màn hình: ${r.widthPx}×${r.heightPx} @ ${r.refreshHz.toInt()}Hz")
             appendLine("Đa điểm chạm: ${r.maxPointers} điểm (FIFO ước tính ${r.estimatedFifoBytes} B)")

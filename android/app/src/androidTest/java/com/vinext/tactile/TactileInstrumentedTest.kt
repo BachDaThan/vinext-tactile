@@ -1,6 +1,7 @@
 package com.vinext.tactile
 
 import android.app.NotificationManager
+import android.app.UiAutomation
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
@@ -27,13 +28,15 @@ import org.junit.runner.RunWith
 
 /**
  * Tier 3 Instrumented Test executed on a real Android KVM emulator in GitHub Actions.
- * Exercises libvinext_tactile.so via JNI, verifies 8 KB L1 budget, 41C thermal throttling,
- * Watchdog 200ms fail-open, VolUp+VolDown 1.5s chord rescue, and AFK flat-table -> pickup discharge.
+ * Exercises libvinext_tactile.so via JNI, the 8 KB state budget, v220 rules,
+ * 35.8/36.2/36.4C protection, ADPF handoff and a 39.2C warning with OS battery injection.
+ * Retains the 41C storm, 200ms watchdog, 1.5s chord and AFK pickup regression.
  */
 @RunWith(AndroidJUnit4::class)
 class TactileInstrumentedTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val context get() = instrumentation.targetContext
+    private val automation get() = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
 
     private fun await(message: String, timeoutMs: Long = 12_000L, condition: () -> Boolean) {
         val deadline = SystemClock.elapsedRealtime() + timeoutMs
@@ -41,7 +44,7 @@ class TactileInstrumentedTest {
         assertTrue(message, condition())
     }
 
-    private fun shell(command: String): String = instrumentation.uiAutomation.executeShellCommand(command).use {
+    private fun shell(command: String): String = automation.executeShellCommand(command).use {
         android.os.ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().use { reader -> reader.readText() }
     }
 
@@ -224,7 +227,8 @@ class TactileInstrumentedTest {
             assertTrue(NativeTactileEngine.evalWasmFilterSafe(36.4f, 0.5f, 5) in 1.63f..1.65f)
 
             // Use the production MotionEvent adapter as the actual Activity window's
-            // touch listener. sendPointerSync injects through Android InputDispatcher.
+            // touch listener. UiAutomation injects through Android InputDispatcher
+            // without disabling the real GuardPlugin accessibility service.
             scenario.onActivity { activity ->
                 val ripple = TouchRippleOverlayView(activity)
                 ripple.setOnTouchListener { _, event -> ripple.recordMotionEvent(event); true }
@@ -236,7 +240,7 @@ class TactileInstrumentedTest {
             for (i in 0 until 22) {
                 val action = when (i) { 0 -> MotionEvent.ACTION_DOWN; 21 -> MotionEvent.ACTION_UP; else -> MotionEvent.ACTION_MOVE }
                 val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, 250f + i * 8f, 800f, 0)
-                instrumentation.sendPointerSync(event)
+                assertTrue("OS rejected MotionEvent injection", automation.injectInputEvent(event, true))
                 event.recycle()
                 SystemClock.sleep(25L)
             }

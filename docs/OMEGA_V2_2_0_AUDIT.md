@@ -37,3 +37,129 @@ JDK, Gradle, Android SDK, adb và KVM emulator không có sẵn lúc khảo sát
 - Overlay `FLAG_NOT_TOUCHABLE` không thể lọc lại luồng cảm ứng của ứng dụng khác trên Android không root. Bài test C/JNI kiểm chứng thuật toán trên sự kiện được đưa vào engine, không chứng minh can thiệp toàn cục vào game khác.
 - Không có kiểm thử hữu hạn nào bảo đảm dịch vụ không bao giờ bị OEM kill. Kiểm thử KVM chỉ kiểm tra sống sót trong khoảng kịch bản chạy.
 - C11 Digital Twin là mô phỏng xác định của cấu hình 5 điểm/FIFO 320 B, không phải bản sao điện/điện hóa đã hiệu chuẩn đầy đủ của Galaxy M51.
+
+## Triển khai và lệnh xác minh
+
+- Core và Plugin cùng `2.2.0` / `versionCode 6`; các ràng buộc manifest/IPC không nới lỏng.
+- HeatGuard chọn ngưỡng từ số điểm đo được; C11 và Kotlin có boundary tests cho preheat/latch/release, ADPF có cờ riêng và timeout.
+- Mọi xả nhiệt tự động chỉ gửi Tầng 1, cooldown 18s kể cả timestamp 0/clock lùi; đường thủ công ngoài game vẫn giữ tầng 33ms và tùy chọn Shizuku.
+- Rung cảnh báo là một yêu cầu 35ms/amplitude 50, giới hạn 180s, thông báo silent riêng nếu được phép; không đo được motor vật lý trên emulator.
+- Auto-Eco gỡ view và hủy VSync; giữ nguyên `rippleEnabled` để khôi phục; không kill tiến trình khác.
+- Assets v220 được tạo và xác minh bằng signer sẵn có, không thay thuật toán hay đường ký/xác minh; chỉ xóa hai helper không được gọi để tương thích Clang `-Werror`; Wasm 403 B, VNM1 17613 B, 0 imports, 3 exports, 9 chú thích hợp đồng. Chú thích không phải chứng minh hình thức; Node chạy 3962 kiểm tra độc lập.
+- BS-1/2/3/8/9/10 và edge suite kế thừa giữ lại; các hợp đồng an toàn vốn chưa đặt số được bổ sung kiểm tra tường minh BS-4..7; thêm BS-11 cho mild heat. Không giả rằng baseline đã có bốn hàm BS-4..7 được đặt tên.
+- Sửa data race stop flag của test BS-9 bằng atomic, không thay thuật toán crypto/VM.
+- Release xác minh assets **trước** build, so byte assets trong APK, kiểm 4 ABI/16KB alignment, Plugin `<300000 B`/không INTERNET/.so/window-content, chứng thư Core/Plugin khớp. Kiểm thử release variant trên nhánh dùng khóa CI tạm và **không publish**; job publish trên main dùng khóa production ổn định từ secrets.
+- JUnit gate từ chối missing/failed/skipped. Job Release skipped trên nhánh kiểm thử là **không phát hành**, không được ghi là kiểm thử Release production đã pass.
+
+### Một lệnh cục bộ
+
+```sh
+make check
+```
+
+Cần GCC/Clang + Make + Python 3 + Node 22; Android cần JDK 17, Gradle 8.11.1, SDK/build-tools 36/36.0.0, NDK 27.0.12077973, CMake 3.22.1 và `ANDROID_HOME`. Lệnh chạy native/asset/Node/gate tests, build APK debug và Robolectric; thiếu công cụ trả lỗi, không bỏ qua để báo pass. Phần portable: `make validate && make test`. Với emulator KVM đã boot: `make test-kvm`.
+
+Nhiệt `adb emu sensor set temperature 36.4/39.2` là sensor môi trường, không phải nhiệt pin. Host và instrumentation dùng thêm `dumpsys battery set temp 364/392`, kiểm chứng BatteryManager đã nhận đúng số. MotionEvent đi qua InputDispatcher tới touch listener của View production được gắn vào Activity test; đây không phải khả năng đọc/chặn touch của game khác. UiAutomation giữ dịch vụ Accessibility khác hoạt động thay vì vô tình tắt GuardPlugin trong test.
+
+### Quản trị ký/phát hành
+
+Cấu hình GitHub secrets `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` với khóa đã dùng để phát hành; `KEY_PASSWORD` nếu có phải trùng mật khẩu store. Không tạo khóa thay thế tự động. Không lưu private key/seed vào repository hay báo cáo. Bộ assets đã commit có public key đi kèm và được xác minh lại ở CI; việc luân chuyển khóa tin cậy cho bản rules kế tiếp phải do người bảo trì quản lý riêng. Pipeline phát hành lên `latest` chỉ sau cả ba tầng thành công trên main. Phiên làm việc này không merge main hoặc chạy job publish.
+
+## Kết quả đo — Sandbox và GitHub Actions tách biệt
+
+### Sandbox Linux x86_64
+
+| Hạng mục đã chạy | Kết quả thực tế |
+|---|---|
+| Portable loop 1, `make validate && make test` | PASS, exit 0, 6,579s; `build/reports/v220-loop1.log` |
+| Portable loop 2, sau fix build Clang và gate theo class | PASS, exit 0, **6,902s**; `build/reports/v220-loop2.log` |
+| Engine / bộ dịch và kiểm tra tĩnh | **2536 B / 8192 B**; C11/O3/Wall/Wextra/Werror, không allocation/hook bị cấm; 27 XML, 18 JNI, 12 C sources trong CMake |
+| Digital Twin loop 2 | ghost/duplicate 99,8%; wet-palm 100%; real_block 0%; 200.000 events, **128,0 ns/event** trung bình |
+| BS-11 loop 2 | DAILY_READING và RANKED_GAME: mỗi chế độ **0/70 chặn nhầm, 0,00%**, preheat 35,8 / latch 36,2; 2 request cách >=18s; không cờ flash |
+| BS-1..10 / watchdog / chord | PASS trong portable suite; BS-4..7 và BS-11 cũng PASS với ASan+UBSan, không diagnostic sanitizer |
+| Wasm VM loop 2 | 100.000 calls **298,0 ns/call**; Fuel Guard dừng vòng lặp tại 513 steps / 3,81µs; 50.000 hot-swap reads / 4610 swaps / không corruption |
+| Assets / runtime độc lập | v220, Wasm 403 B / VNM1 17613 B, byte parity và chữ ký hợp lệ; Node **3962 checks**, `hard_failures=0 skipped=0` |
+| Gate CI-report | **6 Python tests PASS**, có regression không cho 40 test suite cũ che lấp matrix v220 chỉ chạy 1 test. Đây không phải 6 Android tests |
+| Clang bổ sung | Cả 12 production C translation units build PASS bằng Clang đóng gói trong Zig 0.13.0, host objects; **không phải build NDK** |
+| Kotlin / shell / Python / YAML | Parse 41 tệp Kotlin và YAML thành công, shell/Python syntax + diff-check PASS; không thay thế Gradle compilation |
+| Android cục bộ | Không có JDK/Gradle/SDK/adb/KVM; lần Gradle đã thử trả exit 127. **Không có kết quả Android local** |
+
+GCC 12.2.0, Node 22.22.3, Python 3.11.2. Số ns/µs không phải p99, không phải điện thoại, không được dùng làm cam kết độ trễ M51. Request C11/broadcast chỉ chứng minh yêu cầu logic, không xác nhận Android đã nhận gesture hoặc xả điện phần cứng.
+
+### GitHub Actions: bằng chứng đã xác nhận
+
+- [Run 1 — f665fb5](https://github.com/BachDaThan/vinext-tactile/actions/runs/52295419264): Tier 1 PASS; SDK/JDK17 PKCS12 regression PASS. KVM API31/35 FAIL trước boot tại bước quyền `/dev/kvm`; chưa khôi phục được nguyên nhân thiết bị cụ thể. Tier 2 bị hủy khi vượt giới hạn **35 phút**, gate JUnit FAIL; không có bằng chứng đủ test đã chạy. Log zip không tải được trong sandbox (EOF), chưa xác định điểm gây timeout.
+- [Run 2 — acf481a](https://github.com/BachDaThan/vinext-tactile/actions/runs/52296932989): Tier 1 PASS; **104,2 ns/event**, engine 2536 B; VM 187,4 ns/call; BS-11 0/70 mỗi mode và Node3962 được xác nhận qua Actions annotations. SDK/JDK17 PKCS12 regression PASS. Hai job KVM đã vượt bước thiết bị/SDK và vào script build sau emulator boot, nhưng NDK Clang FAIL tại helper `ct_u32_ge_mask` không dùng đến; **instrumentation chưa thực thi**, không được tính PASS. Hai helper chết đã xóa, không nới `-Werror`. Robolectric/release audit vẫn chưa có kết quả hoàn tất ở thời điểm ghi nhận. Bản sửa cuối giới hạn task Test 12 phút / lệnh CI 20 phút, timeout kết nối/đọc và dùng endpoint Maven Central canonical; in đuôi log qua annotations. Đây là biện pháp chặn treo và tăng chẩn đoán, **không khẳng định mạng là nguyên nhân timeout**.
+- Gate cuối yêu cầu **ít nhất 36 execution riêng class V220** (9 tests × API26/30/31/35), không chỉ tổng test >=32; instrumentation yêu cầu ít nhất 5 execution riêng class đích. Missing/failed/skipped đều chặn phát hành.
+- Chưa merge main, chưa publish Release, chưa kiểm thử điện thoại M51 vật lý. APK ký production chỉ được coi là sẵn sàng khi toàn bộ ba tầng và release audit thật sự xanh.
+
+## Danh sách tệp thay đổi / thêm
+
+`A` = thêm, `M` = sửa; so với base `1dd1e8259d2c8d69aa08bff7474e6b08c3f01a6d`.
+
+- `M` `.github/workflows/android.yml`
+- `M` `.gitignore`
+- `M` `Makefile`
+- `M` `README.md`
+- `M` `android/app/build.gradle.kts`
+- `M` `android/app/src/androidTest/java/com/vinext/tactile/TactileInstrumentedTest.kt`
+- `M` `android/app/src/main/AndroidManifest.xml`
+- `M` `android/app/src/main/assets/tactile_rules.slhdsa.pub`
+- `M` `android/app/src/main/assets/tactile_rules.wasm`
+- `M` `android/app/src/main/assets/tactile_rules.wasm.vnm1`
+- `M` `android/app/src/main/cpp/CMakeLists.txt`
+- `M` `android/app/src/main/cpp/jni_bridge.cpp`
+- `M` `android/app/src/main/java/com/vinext/tactile/core/HeatGuardHysteresis.kt`
+- `M` `android/app/src/main/java/com/vinext/tactile/core/NativeTactileEngine.kt`
+- `M` `android/app/src/main/java/com/vinext/tactile/core/OtaUpdateChecker.kt`
+- `M` `android/app/src/main/java/com/vinext/tactile/core/OtaUpdateManager.kt`
+- `A` `android/app/src/main/java/com/vinext/tactile/core/ThermalHeadroomReader.kt`
+- `A` `android/app/src/main/java/com/vinext/tactile/core/ThermalProtectionController.kt`
+- `M` `android/app/src/main/java/com/vinext/tactile/core/ThermalTelemetry.kt`
+- `A` `android/app/src/main/java/com/vinext/tactile/core/ThermalWarningNotifier.kt`
+- `M` `android/app/src/main/java/com/vinext/tactile/core/ZeroShizukuFlushCoordinator.kt`
+- `M` `android/app/src/main/java/com/vinext/tactile/service/TactileOverlayService.kt`
+- `M` `android/app/src/main/java/com/vinext/tactile/ui/DashboardFragment.kt`
+- `M` `android/app/src/main/java/com/vinext/tactile/ui/MainActivity.kt`
+- `M` `android/app/src/main/java/com/vinext/tactile/ui/TouchRippleOverlayView.kt`
+- `M` `android/app/src/main/java/com/vinext/tactile/ui/TuningFragment.kt`
+- `M` `android/app/src/main/res/layout/fragment_dashboard.xml`
+- `M` `android/app/src/main/res/values/strings.xml`
+- `A` `android/app/src/test/java/com/vinext/tactile/V220ThermalProtectionRobolectricTest.kt`
+- `M` `android/app/src/test/java/com/vinext/tactile/ZeroShizukuFlushCoordinatorTest.kt`
+- `M` `android/plugin/build.gradle.kts`
+- `M` `android/plugin/src/main/java/com/vinext/tactile/plugin/PluginStatusActivity.kt`
+- `M` `docs/ARCHITECTURE.md`
+- `M` `docs/HARDWARE_PROFILER.md`
+- `A` `docs/OMEGA_V2_2_0_AUDIT.md`
+- `M` `docs/SAFETY_AND_ANTICHEAT.md`
+- `M` `native/include/vt_engine.h`
+- `M` `native/include/vt_heat_hyst.h`
+- `M` `native/include/vt_pino_thermal.h`
+- `M` `native/include/vt_types.h`
+- `M` `native/include/vt_wasm_vm.h`
+- `M` `native/src/vt_engine.c`
+- `M` `native/src/vt_heat_hyst.c`
+- `M` `native/src/vt_pino_thermal.c`
+- `M` `native/src/vt_pq_verify.c`
+- `M` `native/src/vt_wasm_vm.c`
+- `M` `native/tests/test_black_swan.c`
+- `M` `native/tests/test_unit_core.c`
+- `M` `native/tests/test_wasm_vm.c`
+- `A` `scripts/annotate_ci_failure.py`
+- `A` `scripts/check_local.sh`
+- `A` `scripts/check_release_build.sh`
+- `A` `scripts/check_test_results.py`
+- `M` `scripts/compile_vn_wasm.py`
+- `A` `scripts/run_kvm_tests.sh`
+- `A` `scripts/setup_android_ci.sh`
+- `A` `scripts/test_keystore.sh`
+- `A` `scripts/test_rules.mjs`
+- `A` `scripts/test_test_results.py`
+- `M` `scripts/uinput_touch_injector.sh`
+- `M` `scripts/validate_repo.py`
+- `M` `scripts/verify_keystore.java`
+- `A` `scripts/verify_release_apks.py`
+- `A` `scripts/verify_rules_assets.py`
+- `M` `vinext_dsl/bo_loc_cam_ung.vn`
+- `M` `vinext_dsl/luat_xa_tu.vn`

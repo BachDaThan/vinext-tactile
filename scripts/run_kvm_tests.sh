@@ -29,6 +29,7 @@ adb shell dumpsys battery set temp 364
 gradle -p android :app:connectedDebugAndroidTest --no-daemon --stacktrace 2>&1 | tee build/reports/kvm-gradle.log
 python3 scripts/check_test_results.py 'android/app/build/outputs/androidTest-results/connected/**/TEST-*.xml' \
   --require-class com.vinext.tactile.TactileInstrumentedTest --minimum-tests 5 \
+  --require-class-count com.vinext.tactile.TactileInstrumentedTest=5 \
   --out build/reports/tier3.json
 
 # Second OS hardware injection, with a real runner invocation, not just an adb log.

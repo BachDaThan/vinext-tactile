@@ -22,14 +22,16 @@ def main():
         path = Path(name)
         if not path.is_file():
             continue
-        for line in path.read_text(errors="replace").splitlines():
-            if pattern.search(line) and line not in seen:
+        lines = path.read_text(errors="replace").splitlines()
+        for line in lines:
+            if emitted < 20 and pattern.search(line) and line not in seen:
                 seen.add(line)
                 kind = "notice" if args.metrics else "error"
                 print(f"::{kind}::{escape(line[:2000])}")
                 emitted += 1
-                if emitted >= 20:
-                    return
+        if not args.metrics and lines:
+            tail = "\n".join(lines[-15:])[-6000:]
+            print(f"::notice::{escape(f'Diagnostic tail ({path.name}; not a pass):' + chr(10) + tail)}")
 
 
 if __name__ == "__main__":

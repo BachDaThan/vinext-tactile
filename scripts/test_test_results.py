@@ -30,6 +30,20 @@ class ReportGateTests(unittest.TestCase):
         self.assertFalse(summarize(self.report('<testcase classname="Old"/>'), ["Thermal"])["success"])
         self.assertFalse(summarize(self.report('<testcase/>'), minimum_tests=2)["success"])
 
+    def test_unrelated_tests_cannot_hide_incomplete_v220_matrix(self):
+        cases = '<testcase classname="Thermal" name="boundary[26]"/>'
+        cases += ''.join(f'<testcase classname="Old" name="old{i}"/>' for i in range(40))
+        result = summarize(self.report(cases), ["Thermal"], 36, {"Thermal": 36})
+        self.assertFalse(result["success"])
+        self.assertEqual(result["insufficient_classes"], {"Thermal": {"actual": 1, "required": 36}})
+
+    def test_complete_v220_matrix_is_counted_per_class(self):
+        cases = ''.join(f'<testcase classname="Thermal" name="case{i}[{sdk}]"/>'
+                        for sdk in (26, 30, 31, 35) for i in range(9))
+        result = summarize(self.report(cases), ["Thermal"], 36, {"Thermal": 36})
+        self.assertTrue(result["success"])
+        self.assertEqual(result["class_tests"]["Thermal"], 36)
+
     def test_failures_and_errors_propagate(self):
         result = summarize(self.report('<testcase><failure/></testcase><testcase><error/></testcase>'))
         self.assertFalse(result["success"])

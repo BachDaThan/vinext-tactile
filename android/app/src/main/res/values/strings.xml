@@ -17,7 +17,7 @@
     <string name="check_ota_btn">Kiểm tra cập nhật (SLH-DSA)</string>
     <string name="hot_swap_wasm_btn">Cập nhật nóng quy tắc (.wasm)</string>
 
-    <string name="tuning_section_filters">Lõi Lọc Cảm Ứng (C11 Zero-Alloc v2.0)</string>
+    <string name="tuning_section_filters">Lõi Lọc Cảm Ứng (C11 Zero-Alloc v2.2.0)</string>
     <string name="switch_one_euro">Lọc rung 1€ Filter &amp; Dự đoán quỹ đạo</string>
     <string name="switch_vsync_lock">Khóa pha VSync (Choreographer Extrapolation)</string>
     <string name="switch_ghost_mirror">Khử bóng ma đối xứng (Ghost-Mirror &lt; 0.2µs)</string>

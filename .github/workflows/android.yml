@@ -26,6 +26,9 @@ jobs:
           mkdir -p build/reports
           { make validate && make test; } 2>&1 | tee build/reports/tier1.log
           python3 scripts/annotate_ci_failure.py --metrics build/reports/tier1.log
+          mkdir -p build/clang
+          (cd build/clang && clang -std=c11 -O3 -Wall -Wextra -Werror -I../../native/include -c ../../native/src/*.c) 2>&1 | tee build/reports/clang.log
+          echo "::notice::All native/src/*.c also compile with Clang C11/O3/Wall/Wextra/Werror (host, not NDK)."
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -55,7 +58,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build/reports
-          gradle -p android :app:testDebugUnitTest :plugin:assembleDebug --no-daemon --stacktrace 2>&1 | tee build/reports/tier2.log
+          timeout --signal=TERM --kill-after=30s 20m gradle -p android :app:assembleDebug :app:testDebugUnitTest :plugin:assembleDebug --no-daemon --stacktrace 2>&1 | tee build/reports/tier2.log
       - name: Annotate Android compile/test failures
         if: failure()
         run: python3 scripts/annotate_ci_failure.py build/reports/tier2.log
@@ -63,7 +66,8 @@ jobs:
         if: always()
         run: |
           python3 scripts/check_test_results.py 'android/app/build/test-results/testDebugUnitTest/TEST-*.xml' \
-            --require-class com.vinext.tactile.V220ThermalProtectionRobolectricTest --minimum-tests 32 \
+            --require-class com.vinext.tactile.V220ThermalProtectionRobolectricTest --minimum-tests 36 \
+            --require-class-count com.vinext.tactile.V220ThermalProtectionRobolectricTest=36 \
             --out build/reports/tier2.json
       - name: Build and audit both release variants with disposable CI-only identity (NO publish)
         shell: bash

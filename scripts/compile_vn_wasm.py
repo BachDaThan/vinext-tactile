@@ -454,7 +454,7 @@ def wrap_vnm1_with_pq(wasm_bytes: bytes, pq_tool: Path, seed_hex: str, rules_ver
       [6..8)   flags = 0 (LE u16)
       [8..12)  rules_version (LE u32)
       [12..16) wasm_len (LE u32)
-      [16..48) SHA-256 display tag (actual cryptographic auth is VNVC SHA3-256 + SLH-DSA!)
+      [16..48) SHA3-256 display tag (actual cryptographic auth is VNVC SHA3-256 + SLH-DSA!)
       [48..48+wasm_len) raw WebAssembly 1.0 bytes
       [48+wasm_len..)   VNVC 48B + proof + SLH-DSA-SHAKE-128f (17,088 B) certificate over raw wasm
     """

@@ -94,7 +94,9 @@ object ZeroShizukuFlushCoordinator {
             report.heightPx,
         )
 
-        if (suppressFlashInGame) {
+        // A service's last polled mode may be stale after an app switch.
+        // Never allow an explicit false hint to override a newly detected game.
+        if (suppressFlashInGame || isRankedGame(context)) {
             val msg = buildSummary(pluginSent, false, false)
             onComplete(FlushOutcome(pluginSent, false, summary = msg))
             return

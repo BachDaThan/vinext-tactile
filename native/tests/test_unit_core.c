@@ -371,6 +371,6 @@ int main(void) {
     test_v2_ghost_mirror_disentangler();
     test_v2_mezo_and_heat_hysteresis();
     test_v220_profile_adpf_and_arrhenius();
-    printf("[PASS] All C11 unit tests (v2.0) passed!\n");
+    printf("[PASS] All C11 unit tests (v2.2.0) passed!\n");
     return 0;
 }

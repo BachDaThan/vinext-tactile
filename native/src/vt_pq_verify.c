@@ -30,17 +30,6 @@ static inline uint32_t ct_u32_eq_mask(uint32_t a, uint32_t b) {
     return ~ct_u32_nz_mask(a ^ b);
 }
 
-static inline uint32_t ct_u32_lt_mask(uint32_t a, uint32_t b) {
-    a = ct_barrier_u32(a);
-    b = ct_barrier_u32(b);
-    uint32_t borrow = (a ^ ((a ^ b) | ((a - b) ^ b))) >> 31u;
-    return 0u - borrow;
-}
-
-static inline uint32_t ct_u32_ge_mask(uint32_t a, uint32_t b) {
-    return ~ct_u32_lt_mask(a, b);
-}
-
 static inline void ct_cmov_bytes(uint8_t *dst, const uint8_t *src, size_t n, uint8_t mask) {
     uint8_t m = ct_barrier_u8(mask);
     uint8_t nm = (uint8_t)(~m);

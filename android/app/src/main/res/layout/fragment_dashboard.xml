@@ -35,7 +35,7 @@
                     android:background="@drawable/bg_pill_badge"
                     android:paddingHorizontal="14dp"
                     android:paddingVertical="4dp"
-                    android:text="v2.0 · 0-Root · Play Protect Clean"
+                    android:text="v2.2.0 · 0-Root · Profile HeatGuard"
                     android:textColor="@color/vt_on_primary_container"
                     android:textSize="12sp"
                     android:textStyle="bold" />

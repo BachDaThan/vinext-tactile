@@ -12,4 +12,5 @@ for tool in java gradle; do
 done
 gradle -p android :app:assembleDebug :plugin:assembleDebug :app:testDebugUnitTest --no-daemon --stacktrace
 python3 scripts/check_test_results.py 'android/app/build/test-results/testDebugUnitTest/TEST-*.xml' \
-  --require-class com.vinext.tactile.V220ThermalProtectionRobolectricTest --minimum-tests 32
+  --require-class com.vinext.tactile.V220ThermalProtectionRobolectricTest --minimum-tests 36 \
+  --require-class-count com.vinext.tactile.V220ThermalProtectionRobolectricTest=36
