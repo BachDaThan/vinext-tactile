@@ -1,6 +1,6 @@
 # Kiểm toán nâng cấp ViNext Tactile v2.2.0
 
-> **Trạng thái hiện tại: CHƯA ĐỦ ĐIỀU KIỆN PHÁT HÀNH.** Người dùng cấp phép thêm tối đa2 run CI. Bổ sung1 đã xác nhận NDK/debug build và 5/5 instrumentation API35, nhưng Robolectric timeout, API31 chưa đủ sự kiện và bước replay chưa đạt. Bản sửa hạ tầng kiểm thử bên dưới đang chờ bổ sung2; chưa có toàn bộ gate PASS, không merge/publish. Các kết quả ba run cũ giữ riêng làm lịch sử.
+> **Trạng thái cuối sau đủ 2 run bổ sung: CHƯA ĐỦ ĐIỀU KIỆN MERGE/PHÁT HÀNH.** NDK debug/release build đã thành công; Tier1 và toàn bộ KVM API31/35 PASS. Robolectric chạy đủ103 lượt nhưng còn4 lỗi NullPointerException; release audit FAIL ở gate version metadata. Không chạy thêm CI ngoài ngân sách, không merge main, không publish APK. Bằng chứng mới nhất là run52310065884 tại code commit `bacde73`.
 
 ## Kiểm chứng CI bổ sung được người dùng cấp phép (2026-12-28)
 
@@ -24,7 +24,32 @@ Ngân sách mới: tối đa **2 run CI bổ sung**, chỉ trên `arena/bda1193c
 - Bật option giữ APK của UTP cho suite, xác nhận PackageManager vẫn thấy cả ba package trước replay39,2°C; không bỏ test hay thay quyền IPC. Lưu log toàn scenario, replay và PID/FGS, thêm ERR trap với dòng/lệnh lỗi.
 - Release-variant audit với khóa CI tạm được chạy độc lập ngay cả khi unit test lỗi; một test lỗi vẫn khiến Tier2 FAIL và main-only release bị chặn. Không dùng khóa tạm để phát hành.
 
-Bổ sung2 chưa có kết quả lúc ghi phần này; chỉ được đổi trạng thái nghiệm thu sau khi các gate thực sự hoàn tất.
+### Bổ sung 2/2 — commit `bacde73a72e603119549ac199d45ab5c2aad159b`
+
+[Actions 52310065884](https://github.com/BachDaThan/vinext-tactile/actions/runs/52310065884), đã hoàn tất, **overall FAILURE**. Không có run bổ sung thứ3 được dispatch/rerun. Code sau đó chỉ cập nhật tài liệu kết quả; các số sau thuộc đúng commit được CI chạy.
+
+| Gate / phép kiểm thực tế | Kết quả cuối được xác nhận |
+|---|---|
+| Tier1 C11 / C++ atomic layout / Wasm / BS-1..11 | **PASS**; engine2536 B; BS-11 0/70 mỗi mode; Node3962; 134,3 ns/event và VM262,5 ns/call trên runner này, không phải số đo M51 |
+| NDK debug / Kotlin / instrumentation compilation | **BUILD SUCCESSFUL**, cài Core + Plugin + test APK trên cả hai emulator; không còn lỗi Clang unused helper/atomic alignment |
+| JDK17 PKCS12 password/alias regression | **PASS**; không có xác minh secret production trong phép kiểm này |
+| Tier2 Robolectric | **103 execution: 99 PASS / 4 FAIL / 0 skipped**, không thiếu class/matrix. Riêng V220 đủ36 execution (9×API26/30/31/35), 32 PASS / 4 FAIL. Lệnh build+unit kết thúc sau1m25s, không còn timeout |
+| KVM API31 full job | **PASS**: XML5/5 PASS, không lỗi/skip; replay39,2°C **1/1 PASS**; OS tap/swipe, sensor pickup, cùng PID và foreground service **PASS** |
+| KVM API35 full job | **PASS**: XML5/5 PASS, không lỗi/skip; replay39,2°C **1/1 PASS**; OS tap/swipe, sensor pickup, cùng PID và foreground service **PASS** |
+| Hai release variants với khóa CI tạm | Gradle `:app:assembleRelease :plugin:assembleRelease` **BUILD SUCCESSFUL** (1m12s), nhưng **audit FAIL** ngay gate version metadata Core. Không thể coi build thành công là audit thành công |
+| Job publish production | **SKIPPED đúng điều kiện nhánh**, chưa merge main, không xuất APK lên Releases; không tính là một lần ký/phát hành production PASS |
+
+Tổng instrumentation đã xác nhận ở run này: **12 execution PASS** (5+1 trên API31 và5+1 trên API35), cộng hai host OS-input/foreground scenarios PASS. Các xác nhận sensor36,4/39,2°C có `OK` của emulator và nhiệt pin được inject riêng; không phải đo nhiệt độ thật hay đo hiệu quả làm nguội M51.
+
+#### Hai blocker vẫn còn — không được hạ gate hoặc bỏ test
+
+1. **Robolectric Auto-Eco overlay restore**: `V220ThermalProtectionRobolectricTest.foregroundServiceActuallyRemovesEcoOverlayAndRestoresUserPreference` bị `java.lang.NullPointerException` trên cả API26/30/31/35. Những test ADPF, thermal boundaries, Arrhenius/notifier và 0-draw riêng lẻ đã hoàn tất; chưa thể suy ra restore/lifecycle đã đúng từ các test khác. Annotations hiện có tên ca và kiểu lỗi, chưa xác định được stack frame gốc, nên không gán nguyên nhân giả định.
+2. **Release metadata gate**: `scripts/verify_release_apks.py:34` báo `ValueError: Core: wrong versionCode/versionName`. Cần đối chiếu output thật của aapt2 với manifest APK để phân biệt lỗi artifact với lỗi trích xuất/định dạng. Giá trị6/2.2.0 trong source không thay thế phép kiểm APK. Gate dừng trước các kiểm chứng release tiếp theo, nên chưa xác nhận trọn vẹn size Plugin/chứng thư/parity/alignment trên APK release.
+
+Bằng chứng chi tiết nằm trong artifact [tier2-robolectric-results](https://github.com/BachDaThan/vinext-tactile/actions/runs/52310065884/artifacts/18055518339): XML/HTML JUnit đầy đủ, `tier2.json`, `tier2.log`, `release-audit.log`. Artifact KVM [API31](https://github.com/BachDaThan/vinext-tactile/actions/runs/52310065884/artifacts/18055699664) / [API35](https://github.com/BachDaThan/vinext-tactile/actions/runs/52310065884/artifacts/18055523255) chứa `tier3.json`, replay39°C và host/PID logs. Metadata API xác nhận cả ba artifact chưa expired lúc bàn giao.
+
+**Quyết định:** chưa khuyến nghị Merge. Đã dùng đủ2/2 run mới được cấp phép; cần sửa/kiểm chứng hai blocker còn lại trong một lượt được cho phép tiếp theo hoặc trên toolchain Android cục bộ. Không báo `hard_failures==0` cho toàn bộ nâng cấp; số0 chỉ đúng cho các suite đã PASS như Tier1/KVM. Không đánh đồng release job SKIPPED với audit PASS.
+
 
 ## Quyết định trước khi triển khai (2026-12-28)
 
@@ -114,7 +139,7 @@ Cấu hình GitHub secrets `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` v
 
 GCC 12.2.0, Node 22.22.3, Python 3.11.2. Số ns/µs không phải p99, không phải điện thoại, không được dùng làm cam kết độ trễ M51. Request C11/broadcast chỉ chứng minh yêu cầu logic, không xác nhận Android đã nhận gesture hoặc xả điện phần cứng.
 
-### GitHub Actions: bằng chứng đã xác nhận
+### GitHub Actions: ba run đầu (lịch sử trước ngân sách bổ sung)
 
 - [Run 1 — f665fb5](https://github.com/BachDaThan/vinext-tactile/actions/runs/52295419264): Tier 1 PASS; SDK/JDK17 PKCS12 regression PASS. KVM API31/35 FAIL trước boot tại bước quyền `/dev/kvm`; chưa khôi phục được nguyên nhân thiết bị cụ thể. Tier 2 bị hủy khi vượt giới hạn **35 phút**, gate JUnit FAIL; không có bằng chứng đủ test đã chạy. Log zip không tải được trong sandbox (EOF), chưa xác định điểm gây timeout.
 - [Run 2 — acf481a](https://github.com/BachDaThan/vinext-tactile/actions/runs/52296932989): Tier 1 PASS; **104,2 ns/event**, engine 2536 B; VM 187,4 ns/call; BS-11 0/70 mỗi mode và Node3962 được xác nhận qua Actions annotations. SDK/JDK17 PKCS12 regression PASS. Hai job KVM đã vượt bước thiết bị/SDK và vào script build sau emulator boot, nhưng NDK Clang FAIL tại helper `ct_u32_ge_mask` không dùng đến; **instrumentation chưa thực thi**, không được tính PASS. Hai helper chết đã xóa, không nới `-Werror`. Tier 2 cũng hết **35 phút**, không tạo được XML JUnit (`tests=0, incomplete=true`), release audit không chạy. Bản sửa cuối giới hạn task Test 12 phút / lệnh CI 20 phút, timeout kết nối/đọc và dùng endpoint Maven Central canonical; in đuôi log qua annotations. Đây là biện pháp chặn treo và tăng chẩn đoán, **không khẳng định mạng là nguyên nhân timeout**.
@@ -123,13 +148,9 @@ GCC 12.2.0, Node 22.22.3, Python 3.11.2. Số ns/µs không phải p99, không p
 - Gate cuối yêu cầu **ít nhất 36 execution riêng class V220** (9 tests × API26/30/31/35), không chỉ tổng test >=32; instrumentation yêu cầu ít nhất 5 execution riêng class đích. Missing/failed/skipped đều chặn phát hành.
 - Chưa merge main, chưa publish Release, chưa kiểm thử điện thoại M51 vật lý. APK ký production chỉ được coi là sẵn sàng khi toàn bộ ba tầng và release audit thật sự xanh.
 
-### Các điều kiện nghiệm thu còn thiếu
+### Điều kiện nghiệm thu còn thiếu ở trạng thái cuối
 
-1. Chạy lại trên commit sau fix alignment: build/debug NDK đủ 4 ABI và Robolectric đủ 36 execution mới, không skip; xác định nguyên nhân timeout nếu còn tái diễn.
-2. Chạy đủ 5 instrumentation scenarios trên cả KVM API31/35 cùng replay39,2°C và OS input/liveness script; hiện chưa có kết quả runtime để xác nhận.
-3. Build/audit cả hai release variants với khóa CI tạm, xác nhận Plugin thực tế <300000 B và APK assets/chứng thư/alignment; chưa có artifact nào được xác nhận đạt audit.
-4. Chỉ sau khi 1–3 đạt mới dùng khóa production đã cấu hình để publish main. Không thể báo `hard_failures==0` cho toàn bộ yêu cầu trong lần bàn giao này; giá trị 0 hiện chỉ thuộc các suite portable đã thực thi.
-
+Đối chiếu mục kiểm chứng bổ sung ở đầu báo cáo: NDK/debug và cả hai KVM đã PASS. Còn4 case Robolectric Auto-Eco restore phải đạt và release APK metadata/audit phải đạt. Chỉ sau khi có run xác nhận đầy đủ mới đủ điều kiện merge main để job ký/phát hành production chạy. Không có kiểm thử điện thoại M51 vật lý; secret ký production và hành vi Play Protect/OEM chưa được xác nhận bằng các run này.
 
 ## Danh sách tệp thay đổi / thêm
 
@@ -163,6 +184,7 @@ GCC 12.2.0, Node 22.22.3, Python 3.11.2. Số ns/µs không phải p99, không p
 - `M` `android/app/src/main/java/com/vinext/tactile/ui/TuningFragment.kt`
 - `M` `android/app/src/main/res/layout/fragment_dashboard.xml`
 - `M` `android/app/src/main/res/values/strings.xml`
+- `M` `android/app/src/test/java/com/vinext/tactile/PressureGaugeAndUiTest.kt`
 - `A` `android/app/src/test/java/com/vinext/tactile/V220ThermalProtectionRobolectricTest.kt`
 - `M` `android/app/src/test/java/com/vinext/tactile/ZeroShizukuFlushCoordinatorTest.kt`
 - `M` `android/plugin/build.gradle.kts`

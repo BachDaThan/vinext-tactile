@@ -4,7 +4,7 @@
 
 Ứng dụng Android 8+ / API 26+ · MIT · `versionName = 2.2.0`, `versionCode = 6` cho cả Core và GuardPlugin.
 
-> **Chưa đủ điều kiện phát hành:** native/DSL đã qua kiểm tra, nhưng chưa có run Android/Robolectric/KVM xanh. Không có APK v2.2.0 nào được xác nhận đạt release audit trong phiên này; xem trạng thái chi tiết bên dưới.
+> **Chưa đủ điều kiện merge/phát hành:** NDK build và toàn bộ KVM API31/35 đã PASS; Robolectric còn4 lỗi trong103 execution, release audit còn lỗi gate version metadata. Không có APK v2.2.0 nào được xác nhận đạt đầy đủ release audit; xem kết quả dưới đây.
 
 ## Bản nâng cấp 2.2.0
 
@@ -62,7 +62,9 @@ Workflow chỉ publish cả **`ViNext-Tactile-Core-release.apk`**, **`ViNext-Tac
 
 Ba vòng sandbox sau nâng cấp: `make validate && make test` thành công; vòng cuối 6,932s, kể cả regression atomic ABI C11/C++17. Engine **2.536 B**, BS-11 **0/70 chặn nhầm** cho mỗi chế độ, Node Wasm **3.962 kiểm tra**, `hard_failures=0`, `skipped=0` cho những suite đã chạy. Số đo thời gian phụ thuộc máy; xem log/báo cáo kiểm toán.
 
-**CI thực tế:** cả ba run có Tier 1 PASS và regression PKCS12/JDK17 PASS, nhưng hai run đầu Tier 2 timeout35 phút; run cuối [52301524858](https://github.com/BachDaThan/vinext-tactile/actions/runs/52301524858) FAIL ở build x86 atomic alignment trước Robolectric/instrumentation. Bản sửa alignment cuối đã tái hiện lỗi và qua cross-compile Clang C/C++ trên 4 kiến trúc trong sandbox, **chưa được chạy lại NDK/Gradle/KVM** vì dừng ở giới hạn ba run CI. Release audit và publish không chạy, không tính skipped là pass.
+**CI mới nhất:** đã dùng đủ2 run bổ sung được cấp phép. Run [52310065884](https://github.com/BachDaThan/vinext-tactile/actions/runs/52310065884) trên commit `bacde73` có **Tier1 PASS, KVM API31 PASS, KVM API35 PASS**. Mỗi KVM job thực thi5 tests + replay39,2°C1 test và OS input/PID/foreground scenarios, không skip. NDK build/debug và release variants thành công, JDK17 PKCS12 regression PASS.
+
+**Vẫn chưa đạt toàn bộ gate:** Robolectric **99/103 PASS, 4 FAIL, 0 skipped**; V220 chạy đủ36 lượt nhưng4 ca Auto-Eco overlay restore gặp NullPointerException. Release audit dừng ở `Core: wrong versionCode/versionName`, nên build thành công chưa chứng minh APK đạt audit. Overall CI **FAILURE**; không merge main, không publish APK và không tự chạy thêm ngoài ngân sách.
 
 Chi tiết số đo, URL CI và điều kiện nghiệm thu còn thiếu trong [báo cáo bàn giao](docs/OMEGA_V2_2_0_AUDIT.md). Không có phép đo điện thoại M51 thật trong sandbox.
 
