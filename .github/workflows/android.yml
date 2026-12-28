@@ -66,7 +66,7 @@ jobs:
         if: always()
         run: |
           python3 scripts/check_test_results.py 'android/app/build/test-results/testDebugUnitTest/TEST-*.xml' \
-            --require-class com.vinext.tactile.V220ThermalProtectionRobolectricTest --minimum-tests 36 \
+            --require-class com.vinext.tactile.V220ThermalProtectionRobolectricTest --minimum-tests 103 \
             --require-class-count com.vinext.tactile.V220ThermalProtectionRobolectricTest=36 \
             --out build/reports/tier2.json
       - name: Build and audit both release variants with disposable CI-only identity (NO publish)

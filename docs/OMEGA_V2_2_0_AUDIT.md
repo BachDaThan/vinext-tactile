@@ -1,6 +1,25 @@
 # Kiểm toán nâng cấp ViNext Tactile v2.2.0
 
-> **Trạng thái cuối sau đủ 2 run bổ sung: CHƯA ĐỦ ĐIỀU KIỆN MERGE/PHÁT HÀNH.** NDK debug/release build đã thành công; Tier1 và toàn bộ KVM API31/35 PASS. Robolectric chạy đủ103 lượt nhưng còn4 lỗi NullPointerException; release audit FAIL ở gate version metadata. Không chạy thêm CI ngoài ngân sách, không merge main, không publish APK. Bằng chứng mới nhất là run52310065884 tại code commit `bacde73`.
+> **Trạng thái hiện tại: ĐANG SỬA HAI BLOCKER TIER2.** Người dùng cấp phép thêm một ngân sách riêng tối đa2 run ngày2026-12-28, trên cùng nhánh; ngân sách trước đã dùng hết và kết quả giữ bên dưới. Chưa có run nào của ngân sách mới được dispatch lúc ghi kế hoạch này. Không merge main, không publish APK.
+
+## Đợt sửa Tier2 được cấp phép tiếp (2026-12-28)
+
+### So sánh phương án trước khi sửa
+
+| Phương án | Ascetics: CPU/RAM | Expansionists: nhiệt/pin | Wardens: treo/sai kết quả | Synthesists: tích hợp/quyết định |
+|---|---|---|---|---|
+| A: bắt NPE/skip ca lỗi; chỉ kiểm version trong source | Nhẹ nhưng không có giá trị nghiệm thu | Không xác nhận khôi phục Eco | Che lỗi lifecycle và artifact; loại |
+| B: thêm null-check production khi chưa có stack, mở rộng regex hex đơn lẻ | Đụng runtime không có bằng chứng | Có nguy cơ thay đổi hành vi Eco | Không phân biệt lỗi thật với Robolectric; regex tiếp tục dễ sai theo kiểu dữ liệu | Loại việc sửa mù; không nới gate |
+| C: giữ đủ103 test, lấy message **và** stack JUnit; parse output aapt2 theo loại/element, kiểm trực tiếp APK | Chỉ thêm chi phí CI, O(n) theo dump/XML | Không thay thermal/VSync runtime trong bước chẩn đoán | Fail-closed; regression nhận đúng decimal/hex/false và từ chối sai version/quyền | **Chọn C**; sửa đúng nguồn sau khi có stack, tối đa2 run mới |
+| D: tự viết decoder binary Android XML hoặc thay SDK/test framework | Phức tạp hơn, tăng bề mặt bảo trì | Không có lợi cho runtime | Rủi ro tạo lỗi parser/framework mới | Không cần; dùng aapt2/build-tools36 sẵn có |
+
+### Bằng chứng trước sửa và kế hoạch thực thi
+
+- `android/app/build.gradle.kts` và `android/plugin/build.gradle.kts` đều đã có đúng `versionCode = 6`, `versionName = "2.2.0"`; không đổi version để làm xanh gate.
+- Kiểm nguồn AOSP Android16 `tools/aapt2/ResourceValues.cpp`: `TYPE_INT_DEC` in decimal, `TYPE_INT_HEX` in hex, `TYPE_INT_BOOLEAN` in `true/false`. Regex version hiện chỉ chấp nhận `0x6`; regex window-content chỉ chấp nhận `0x0`. Đây là sai giả định của parser; chưa thay thế bằng chứng dump APK thực tế.
+- Download artifact `tier2-robolectric-results` và job log run52310065884 đều trả EOF ở máy chủ lưu logs/artifacts ngoài GitHub; metadata/annotations GitHub vẫn đọc được. Không suy đoán stack NPE từ tên ca.
+- Vòng1 mới sẽ giữ nguyên test lỗi, bổ sung stack đầy đủ có giới hạn qua JUnit annotations và dump aapt2/version để xác định lỗi code thật hay môi trường. Vòng2 chỉ dùng nếu còn cần sửa/xác nhận; không hạ103/36/5 test, không tính skipped thành pass, không dispatch quá2 run.
+- Kiểm local trước vòng1: `make validate && make test` PASS; parser release11 regression PASS, gate report8 regression PASS, YAML/shell/Python/diff syntax PASS. Không có JDK/Gradle/SDK local nên đây **không phải** kết quả Android mới. Test và code production Android giữ nguyên để tái hiện chính xác NPE; gate tổng tăng từ36 lên103 trong khi vẫn yêu cầu riêng36 lượt V220.
 
 ## Kiểm chứng CI bổ sung được người dùng cấp phép (2026-12-28)
 

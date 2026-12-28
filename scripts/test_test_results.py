@@ -50,6 +50,29 @@ class ReportGateTests(unittest.TestCase):
         self.assertEqual(result["hard_failures"], 2)
         self.assertEqual(result["passed"], 0)
 
+    def test_message_does_not_hide_the_originating_stack_frame(self):
+        result = summarize(self.report(
+            '<testcase classname="Thermal" name="restore[31]">'
+            '<failure message="java.lang.NullPointerException">java.lang.NullPointerException\n'
+            '  at android.view.WindowRoot.example(WindowRoot.java:123)\n'
+            '  at Thermal.restore(Thermal.kt:270)</failure></testcase>'))
+        self.assertFalse(result["success"])
+        diagnostic = result["diagnostics"][0]
+        self.assertIn("Thermal.restore[31]: java.lang.NullPointerException", diagnostic)
+        self.assertIn("WindowRoot.java:123", diagnostic)
+        self.assertIn("Thermal.kt:270", diagnostic)
+
+    def test_long_stack_is_bounded_but_keeps_origin_and_nested_cause(self):
+        stack = 'at origin(Origin.kt:1)\n' + '  at framework.method(File.java:1)\n' * 1000
+        stack += 'Caused by: java.lang.IllegalStateException: nested cause'
+        result = summarize(self.report(
+            '<testcase><failure message="outer">' + stack + '</failure></testcase>'))
+        diagnostic = result["diagnostics"][0]
+        self.assertLess(len(diagnostic), 11100)
+        self.assertIn("Origin.kt:1", diagnostic)
+        self.assertIn("Caused by:", diagnostic)
+        self.assertIn("full stack in JUnit XML", diagnostic)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -94,6 +94,7 @@ test: all wasm-rules zero-alloc-check verify-assets
 	@echo "=== Independent WebAssembly Runtime + CI Result Gate Tests ==="
 	node scripts/test_rules.mjs
 	python3 scripts/test_test_results.py
+	python3 scripts/test_release_apks.py
 	@echo "[PASS] Native + Wasm + asset + CI-gate suites: hard_failures=0 skipped=0"
 
 verify-assets: $(BIN_DIR)/pq_sign_tool

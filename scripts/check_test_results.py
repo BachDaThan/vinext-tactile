@@ -22,8 +22,16 @@ def summarize(patterns, required_classes=(), minimum_tests=1, required_counts=No
             for tag in ("failure", "error"):
                 detail = case.find(tag)
                 if detail is not None:
-                    diagnostics.append(f"{case.get('classname', '')}.{case.get('name', '')}: " +
-                                       (detail.get('message') or (detail.text or '')).strip()[:2500])
+                    # Gradle's message is often only NullPointerException. Keep
+                    # the body too: it contains the originating Kotlin/framework
+                    # frame and any nested cause, accessible without artifact URLs.
+                    message = (detail.get("message") or detail.get("type") or tag).strip()
+                    body = (detail.text or "").strip()
+                    if body and body != message:
+                        message += "\n" + body
+                    if len(message) > 11000:
+                        message = message[:8000] + "\n[bounded; full stack in JUnit XML]\n" + message[-2500:]
+                    diagnostics.append(f"{case.get('classname', '')}.{case.get('name', '')}: " + message)
             result["failures"] += int(case.find("failure") is not None)
             result["errors"] += int(case.find("error") is not None)
             result["skipped"] += int(case.find("skipped") is not None or case.get("status") in {"notrun", "skipped"})
