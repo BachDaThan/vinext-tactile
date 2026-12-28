@@ -4,6 +4,8 @@
 
 Ứng dụng Android 8+ / API 26+ · MIT · `versionName = 2.2.0`, `versionCode = 6` cho cả Core và GuardPlugin.
 
+> **Chưa đủ điều kiện phát hành:** native/DSL đã qua kiểm tra, nhưng chưa có run Android/Robolectric/KVM xanh. Không có APK v2.2.0 nào được xác nhận đạt release audit trong phiên này; xem trạng thái chi tiết bên dưới.
+
 ## Bản nâng cấp 2.2.0
 
 | Bảo vệ nhiệt | Màn ≤5 điểm chạm / FIFO 320 B | Màn OEM 10 điểm |
@@ -30,7 +32,7 @@
 
 ## Build / test cục bộ
 
-Cần GCC/Clang, Make, Python 3, Node 22. Cho Android: **JDK 17**, **Gradle 8.11.1**, SDK 36/build-tools 36.0.0, NDK 27.0.12077973, CMake 3.22.1, `ANDROID_HOME` trỏ đúng SDK.
+Cần GCC/Clang với C++17, Make, Python 3, Node 22. Cho Android: **JDK 17**, **Gradle 8.11.1**, SDK 36/build-tools 36.0.0, NDK 27.0.12077973, CMake 3.22.1, `ANDROID_HOME` trỏ đúng SDK.
 
 ```sh
 make check
@@ -58,9 +60,11 @@ Workflow chỉ publish cả **`ViNext-Tactile-Core-release.apk`**, **`ViNext-Tac
 
 ## Kết quả — không trộn Sandbox với CI
 
-Lần chạy sandbox sau nâng cấp: `make validate && make test` thành công; engine **2.536 B**, BS-11 **0/70 chặn nhầm** cho mỗi chế độ, Node Wasm **3.962 kiểm tra**, `hard_failures=0`, `skipped=0` cho những suite đã chạy. Số đo thời gian phụ thuộc máy; xem log/báo cáo kiểm toán.
+Ba vòng sandbox sau nâng cấp: `make validate && make test` thành công; vòng cuối 6,932s, kể cả regression atomic ABI C11/C++17. Engine **2.536 B**, BS-11 **0/70 chặn nhầm** cho mỗi chế độ, Node Wasm **3.962 kiểm tra**, `hard_failures=0`, `skipped=0` cho những suite đã chạy. Số đo thời gian phụ thuộc máy; xem log/báo cáo kiểm toán.
 
-**Chưa được xem cấu hình CI là kết quả Android đã chạy.** Trạng thái và URL run xác nhận được ghi trong [báo cáo bàn giao](docs/OMEGA_V2_2_0_AUDIT.md). Không có phép đo điện thoại M51 thật trong sandbox.
+**CI thực tế:** cả ba run có Tier 1 PASS và regression PKCS12/JDK17 PASS, nhưng hai run đầu Tier 2 timeout35 phút; run cuối [52301524858](https://github.com/BachDaThan/vinext-tactile/actions/runs/52301524858) FAIL ở build x86 atomic alignment trước Robolectric/instrumentation. Bản sửa alignment cuối đã tái hiện lỗi và qua cross-compile Clang C/C++ trên 4 kiến trúc trong sandbox, **chưa được chạy lại NDK/Gradle/KVM** vì dừng ở giới hạn ba run CI. Release audit và publish không chạy, không tính skipped là pass.
+
+Chi tiết số đo, URL CI và điều kiện nghiệm thu còn thiếu trong [báo cáo bàn giao](docs/OMEGA_V2_2_0_AUDIT.md). Không có phép đo điện thoại M51 thật trong sandbox.
 
 ## Tài liệu
 

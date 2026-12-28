@@ -1,5 +1,7 @@
 # Kiểm toán nâng cấp ViNext Tactile v2.2.0
 
+> **Trạng thái bàn giao: CHƯA ĐỦ ĐIỀU KIỆN PHÁT HÀNH.** Phần portable đã PASS ba vòng; cả ba run CI đều có Tier 1 PASS nhưng chưa có bộ Android/Robolectric/KVM PASS. Run cuối thất bại ở build x86 atomic alignment; bản sửa alignment sau run đó đã qua native/C++/cross-compile cục bộ, **chưa được xác nhận lại bằng NDK/Gradle/KVM**. Dừng ở ba run CI theo giới hạn yêu cầu, không phát hành APK và không merge main.
+
 ## Quyết định trước khi triển khai (2026-12-28)
 
 Phạm vi: giữ Split-Substrate, MIT, Zero-Shizuku mặc định; không thay thuật toán mật mã. Dữ liệu M51/7.000 mAh/FIFO 320 B là đầu vào do người yêu cầu cung cấp, không phải phép đo điện thoại thực hiện trong sandbox.
@@ -57,7 +59,7 @@ JDK, Gradle, Android SDK, adb và KVM emulator không có sẵn lúc khảo sát
 make check
 ```
 
-Cần GCC/Clang + Make + Python 3 + Node 22; Android cần JDK 17, Gradle 8.11.1, SDK/build-tools 36/36.0.0, NDK 27.0.12077973, CMake 3.22.1 và `ANDROID_HOME`. Lệnh chạy native/asset/Node/gate tests, build APK debug và Robolectric; thiếu công cụ trả lỗi, không bỏ qua để báo pass. Phần portable: `make validate && make test`. Với emulator KVM đã boot: `make test-kvm`.
+Cần GCC/Clang với C++17 + Make + Python 3 + Node 22; Android cần JDK 17, Gradle 8.11.1, SDK/build-tools 36/36.0.0, NDK 27.0.12077973, CMake 3.22.1 và `ANDROID_HOME`. Lệnh chạy native/asset/Node/gate tests, build APK debug và Robolectric; thiếu công cụ trả lỗi, không bỏ qua để báo pass. Phần portable: `make validate && make test`. Với emulator KVM đã boot: `make test-kvm`.
 
 Nhiệt `adb emu sensor set temperature 36.4/39.2` là sensor môi trường, không phải nhiệt pin. Host và instrumentation dùng thêm `dumpsys battery set temp 364/392`, kiểm chứng BatteryManager đã nhận đúng số. MotionEvent đi qua InputDispatcher tới touch listener của View production được gắn vào Activity test; đây không phải khả năng đọc/chặn touch của game khác. UiAutomation giữ dịch vụ Accessibility khác hoạt động thay vì vô tình tắt GuardPlugin trong test.
 
@@ -73,14 +75,16 @@ Cấu hình GitHub secrets `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` v
 |---|---|
 | Portable loop 1, `make validate && make test` | PASS, exit 0, 6,579s; `build/reports/v220-loop1.log` |
 | Portable loop 2, sau fix build Clang và gate theo class | PASS, exit 0, **6,902s**; `build/reports/v220-loop2.log` |
+| Portable loop 3, sau fix atomic alignment C11/C++ | PASS, exit 0, **6,932s**; `build/reports/v220-loop3.log`; đây là vòng portable cuối |
 | Engine / bộ dịch và kiểm tra tĩnh | **2536 B / 8192 B**; C11/O3/Wall/Wextra/Werror, không allocation/hook bị cấm; 27 XML, 18 JNI, 12 C sources trong CMake |
-| Digital Twin loop 2 | ghost/duplicate 99,8%; wet-palm 100%; real_block 0%; 200.000 events, **128,0 ns/event** trung bình |
-| BS-11 loop 2 | DAILY_READING và RANKED_GAME: mỗi chế độ **0/70 chặn nhầm, 0,00%**, preheat 35,8 / latch 36,2; 2 request cách >=18s; không cờ flash |
+| Digital Twin loop 3 | ghost/duplicate 99,8%; wet-palm 100%; real_block 0%; 200.000 events, **129,0 ns/event** trung bình |
+| BS-11 loop 3 | DAILY_READING và RANKED_GAME: mỗi chế độ **0/70 chặn nhầm, 0,00%**, preheat 35,8 / latch 36,2; 2 request cách >=18s; không cờ flash |
 | BS-1..10 / watchdog / chord | PASS trong portable suite; BS-4..7 và BS-11 cũng PASS với ASan+UBSan, không diagnostic sanitizer |
-| Wasm VM loop 2 | 100.000 calls **298,0 ns/call**; Fuel Guard dừng vòng lặp tại 513 steps / 3,81µs; 50.000 hot-swap reads / 4610 swaps / không corruption |
+| Wasm VM loop 3 | 100.000 calls **253,2 ns/call**; Fuel Guard dừng vòng lặp tại 513 steps / 3,56µs; 50.000 hot-swap reads / 5025 swaps / không corruption |
 | Assets / runtime độc lập | v220, Wasm 403 B / VNM1 17613 B, byte parity và chữ ký hợp lệ; Node **3962 checks**, `hard_failures=0 skipped=0` |
 | Gate CI-report | **6 Python tests PASS**, có regression không cho 40 test suite cũ che lấp matrix v220 chỉ chạy 1 test. Đây không phải 6 Android tests |
-| Clang bổ sung | Cả 12 production C translation units build PASS bằng Clang đóng gói trong Zig 0.13.0, host objects; **không phải build NDK** |
+| Clang bổ sung | Cả 12 production C translation units build PASS bằng Clang đóng gói trong Zig 0.13.0, host và x86 32-bit Linux/musl objects; **không phải build NDK** |
+| Regression atomic ABI mới | Tái hiện assertion FAIL với header cũ trên x86 32-bit, rồi dùng `alignas(8)`/`_Alignas(8)` cho từng counter. Host C11 và C++17 đều chạy PASS: container **5576 B**, align8, counter đầu offset5536. Cả 4 target x86/x86_64/ARM/AArch64 × C11/C++17 = **8 compile checks PASS** bằng Clang/Zig + musl headers; không tuyên bố runtime trên 4 target hay NDK đã PASS |
 | Kotlin / shell / Python / YAML | Parse 41 tệp Kotlin và YAML thành công, shell/Python syntax + diff-check PASS; không thay thế Gradle compilation |
 | Android cục bộ | Không có JDK/Gradle/SDK/adb/KVM; lần Gradle đã thử trả exit 127. **Không có kết quả Android local** |
 
@@ -89,9 +93,19 @@ GCC 12.2.0, Node 22.22.3, Python 3.11.2. Số ns/µs không phải p99, không p
 ### GitHub Actions: bằng chứng đã xác nhận
 
 - [Run 1 — f665fb5](https://github.com/BachDaThan/vinext-tactile/actions/runs/52295419264): Tier 1 PASS; SDK/JDK17 PKCS12 regression PASS. KVM API31/35 FAIL trước boot tại bước quyền `/dev/kvm`; chưa khôi phục được nguyên nhân thiết bị cụ thể. Tier 2 bị hủy khi vượt giới hạn **35 phút**, gate JUnit FAIL; không có bằng chứng đủ test đã chạy. Log zip không tải được trong sandbox (EOF), chưa xác định điểm gây timeout.
-- [Run 2 — acf481a](https://github.com/BachDaThan/vinext-tactile/actions/runs/52296932989): Tier 1 PASS; **104,2 ns/event**, engine 2536 B; VM 187,4 ns/call; BS-11 0/70 mỗi mode và Node3962 được xác nhận qua Actions annotations. SDK/JDK17 PKCS12 regression PASS. Hai job KVM đã vượt bước thiết bị/SDK và vào script build sau emulator boot, nhưng NDK Clang FAIL tại helper `ct_u32_ge_mask` không dùng đến; **instrumentation chưa thực thi**, không được tính PASS. Hai helper chết đã xóa, không nới `-Werror`. Robolectric/release audit vẫn chưa có kết quả hoàn tất ở thời điểm ghi nhận. Bản sửa cuối giới hạn task Test 12 phút / lệnh CI 20 phút, timeout kết nối/đọc và dùng endpoint Maven Central canonical; in đuôi log qua annotations. Đây là biện pháp chặn treo và tăng chẩn đoán, **không khẳng định mạng là nguyên nhân timeout**.
+- [Run 2 — acf481a](https://github.com/BachDaThan/vinext-tactile/actions/runs/52296932989): Tier 1 PASS; **104,2 ns/event**, engine 2536 B; VM 187,4 ns/call; BS-11 0/70 mỗi mode và Node3962 được xác nhận qua Actions annotations. SDK/JDK17 PKCS12 regression PASS. Hai job KVM đã vượt bước thiết bị/SDK và vào script build sau emulator boot, nhưng NDK Clang FAIL tại helper `ct_u32_ge_mask` không dùng đến; **instrumentation chưa thực thi**, không được tính PASS. Hai helper chết đã xóa, không nới `-Werror`. Tier 2 cũng hết **35 phút**, không tạo được XML JUnit (`tests=0, incomplete=true`), release audit không chạy. Bản sửa cuối giới hạn task Test 12 phút / lệnh CI 20 phút, timeout kết nối/đọc và dùng endpoint Maven Central canonical; in đuôi log qua annotations. Đây là biện pháp chặn treo và tăng chẩn đoán, **không khẳng định mạng là nguyên nhân timeout**.
+- [Run 3 — fbd2dc4](https://github.com/BachDaThan/vinext-tactile/actions/runs/52301524858): **overall FAILURE**. Tier 1 PASS, kể cả build toàn bộ C bằng Clang: 153,3 ns/event, state2536 B; VM248,1 ns/call; BS-11 0/70 mỗi mode; Node3962. JDK17 PKCS12 regression PASS. Tier 2 và cả hai KVM job FAIL tại `:app:buildCMakeDebug[x86]`, JNI lines382–385: atomic64 yêu cầu align8 nhưng layout cũ chỉ align4. JUnit XML **0 execution**, instrumentation chưa chạy, release audit/Release production **SKIPPED ≠ PASS**. Không còn bằng chứng cho phép ghi “Android build thành công”.
+- **Sửa sau Run 3, chưa chạy CI lần 4:** căn chỉnh cả năm counter atomic64 trong header chung C/C++; không tắt `-Watomic-alignment`, không bỏ ABI x86. Thêm `test_wasm_atomic_layout.c` vào Makefile để build/chạy cả C11 và C++17, thêm kiểm tra biên dịch 32/64-bit trong sandbox. Portable loop3 PASS như bảng trên. Điều này sửa nguyên nhân alignment đã tái hiện, **không xác nhận APK/NDK/Robolectric/emulator đã đạt**.
 - Gate cuối yêu cầu **ít nhất 36 execution riêng class V220** (9 tests × API26/30/31/35), không chỉ tổng test >=32; instrumentation yêu cầu ít nhất 5 execution riêng class đích. Missing/failed/skipped đều chặn phát hành.
 - Chưa merge main, chưa publish Release, chưa kiểm thử điện thoại M51 vật lý. APK ký production chỉ được coi là sẵn sàng khi toàn bộ ba tầng và release audit thật sự xanh.
+
+### Các điều kiện nghiệm thu còn thiếu
+
+1. Chạy lại trên commit sau fix alignment: build/debug NDK đủ 4 ABI và Robolectric đủ 36 execution mới, không skip; xác định nguyên nhân timeout nếu còn tái diễn.
+2. Chạy đủ 5 instrumentation scenarios trên cả KVM API31/35 cùng replay39,2°C và OS input/liveness script; hiện chưa có kết quả runtime để xác nhận.
+3. Build/audit cả hai release variants với khóa CI tạm, xác nhận Plugin thực tế <300000 B và APK assets/chứng thư/alignment; chưa có artifact nào được xác nhận đạt audit.
+4. Chỉ sau khi 1–3 đạt mới dùng khóa production đã cấu hình để publish main. Không thể báo `hard_failures==0` cho toàn bộ yêu cầu trong lần bàn giao này; giá trị 0 hiện chỉ thuộc các suite portable đã thực thi.
+
 
 ## Danh sách tệp thay đổi / thêm
 
@@ -145,6 +159,7 @@ GCC 12.2.0, Node 22.22.3, Python 3.11.2. Số ns/µs không phải p99, không p
 - `M` `native/src/vt_wasm_vm.c`
 - `M` `native/tests/test_black_swan.c`
 - `M` `native/tests/test_unit_core.c`
+- `A` `native/tests/test_wasm_atomic_layout.c`
 - `M` `native/tests/test_wasm_vm.c`
 - `A` `scripts/annotate_ci_failure.py`
 - `A` `scripts/check_local.sh`

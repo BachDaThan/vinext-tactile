@@ -81,17 +81,28 @@ typedef struct {
     vt_wasm_export_t exports[VT_WASM_MAX_FUNCS];
 } vt_wasm_module_t;
 
+/* uint64_t has only 4-byte natural alignment on Android x86, while its
+ * atomic operations require 8. Keep C11 and the C++ JNI view layout identical;
+ * aligning only the outer global would not align these member offsets. */
+#ifdef __cplusplus
+#define VT_WASM_ALIGN_8 alignas(8)
+#else
+#define VT_WASM_ALIGN_8 _Alignas(8)
+#endif
+
 /* Double-buffered atomic hot-swap container (ZERO malloc, lock-free reader refcount). */
 typedef struct {
     vt_wasm_module_t slots[2];
     uint32_t         active_idx;      /* accessed with __atomic load/store acquire/release */
     uint32_t         readers[2];      /* per-slot active reader count preventing writer tear */
-    uint64_t         swap_count;
-    uint64_t         reject_count;
-    uint64_t         fuel_trips;
-    uint64_t         total_calls;
-    uint64_t         total_steps;
+    VT_WASM_ALIGN_8 uint64_t swap_count;
+    VT_WASM_ALIGN_8 uint64_t reject_count;
+    VT_WASM_ALIGN_8 uint64_t fuel_trips;
+    VT_WASM_ALIGN_8 uint64_t total_calls;
+    VT_WASM_ALIGN_8 uint64_t total_steps;
 } vt_wasm_hotswap_t;
+
+#undef VT_WASM_ALIGN_8
 
 void vt_wasm_hotswap_init(vt_wasm_hotswap_t *hs);
 

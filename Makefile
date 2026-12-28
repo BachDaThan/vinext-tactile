@@ -1,4 +1,5 @@
 CC      ?= gcc
+CXX     ?= c++
 CFLAGS  ?= -std=c11 -O3 -Wall -Wextra -Werror -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -Inative/include
 LDFLAGS ?= -lm
 
@@ -22,12 +23,18 @@ BIN_DIR := native/bin
 
 .PHONY: all pq-tool wasm-rules verify-assets test bench zero-alloc-check validate check test-kvm clean
 
-all: $(BIN_DIR)/test_unit_core $(BIN_DIR)/test_digital_twin $(BIN_DIR)/test_black_swan $(BIN_DIR)/test_pq_ota $(BIN_DIR)/pq_sign_tool $(BIN_DIR)/test_wasm_vm
+all: $(BIN_DIR)/test_wasm_atomic_layout $(BIN_DIR)/test_wasm_atomic_layout_cxx $(BIN_DIR)/test_unit_core $(BIN_DIR)/test_digital_twin $(BIN_DIR)/test_black_swan $(BIN_DIR)/test_pq_ota $(BIN_DIR)/pq_sign_tool $(BIN_DIR)/test_wasm_vm
 
 pq-tool: $(BIN_DIR)/pq_sign_tool
 
 $(BIN_DIR):
 	mkdir -p $(BIN_DIR)
+
+$(BIN_DIR)/test_wasm_atomic_layout: native/tests/test_wasm_atomic_layout.c $(HEADERS) | $(BIN_DIR)
+	$(CC) $(CFLAGS) $< -o $@
+
+$(BIN_DIR)/test_wasm_atomic_layout_cxx: native/tests/test_wasm_atomic_layout.c $(HEADERS) | $(BIN_DIR)
+	$(CXX) -std=c++17 -O3 -Wall -Wextra -Werror -Inative/include -x c++ $< -o $@
 
 $(BIN_DIR)/test_unit_core: $(CORE_SRCS) native/tests/test_unit_core.c $(HEADERS) | $(BIN_DIR)
 	$(CC) $(CFLAGS) $(filter %.c,$^) -o $@ $(LDFLAGS)
@@ -70,17 +77,20 @@ zero-alloc-check:
 	@echo "[PASS] Zero-allocation & anti-cheat static checks passed!"
 
 test: all wasm-rules zero-alloc-check verify-assets
-	@echo "=== [1/5] C11 Core Unit Tests (v2.2.0) ==="
+	@echo "=== [1/6] C11 Core Unit Tests (v2.2.0) ==="
 	./$(BIN_DIR)/test_unit_core
-	@echo "=== [2/5] Faulty-Screen Digital Twin (Tier 1) ==="
+	@echo "=== [2/6] Faulty-Screen Digital Twin (Tier 1) ==="
 	./$(BIN_DIR)/test_digital_twin
-	@echo "=== [3/5] Black-Swan Stress & Hidden Edge-Case Suite ==="
+	@echo "=== [3/6] Black-Swan Stress & Hidden Edge-Case Suite ==="
 	./$(BIN_DIR)/test_black_swan
-	@echo "=== [4/5] Post-Quantum SLH-DSA-SHAKE-128f + VNVC OTA Verifier ==="
+	@echo "=== [4/6] Post-Quantum SLH-DSA-SHAKE-128f + VNVC OTA Verifier ==="
 	./$(BIN_DIR)/test_pq_ota
-	@echo "=== [5/5] WebAssembly 1.0 0-libc VM, BS-8 (Fuel/Tamper) & BS-9 (Hot-Swap) ==="
+	@echo "=== [5/6] WebAssembly 1.0 0-libc VM, BS-8 (Fuel/Tamper) & BS-9 (Hot-Swap) ==="
 	./$(BIN_DIR)/test_wasm_vm
 
+	@echo "=== [6/6] Shared C11/C++ Wasm Atomic Layout ==="
+	./$(BIN_DIR)/test_wasm_atomic_layout
+	./$(BIN_DIR)/test_wasm_atomic_layout_cxx
 	@echo "=== Independent WebAssembly Runtime + CI Result Gate Tests ==="
 	node scripts/test_rules.mjs
 	python3 scripts/test_test_results.py
