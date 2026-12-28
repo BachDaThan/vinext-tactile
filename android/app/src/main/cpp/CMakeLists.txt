@@ -30,6 +30,7 @@ target_include_directories(
 set_target_properties(vinext_tactile PROPERTIES
     C_STANDARD 11
     C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
     CXX_STANDARD 17
     CXX_STANDARD_REQUIRED ON
 )
@@ -40,6 +41,7 @@ target_compile_options(
     -O3
     -Wall
     -Wextra
+    -Werror
     -fvisibility=hidden
     $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti>
 )

@@ -60,4 +60,17 @@ class ZeroShizukuFlushCoordinatorTest {
         assertTrue(fired3)
         assertFalse("33ms flash must NOT trigger in RANKED_GAME", thirdOutcome!!.flashedPolarity33ms)
     }
+
+    @Test
+    fun automaticTypingFlushIsAlsoTierOneOnlyAndBootZeroCannotBypassCooldown() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        var outcome: ZeroShizukuFlushCoordinator.FlushOutcome? = null
+        assertTrue(ZeroShizukuFlushCoordinator.executeAutoSafeNullInGame(ctx, 0L, false) { outcome = it })
+        assertFalse(outcome!!.flashedPolarity33ms)
+        assertFalse(ZeroShizukuFlushCoordinator.executeAutoSafeNullInGame(ctx, 17_999L, false))
+        assertTrue(ZeroShizukuFlushCoordinator.executeAutoSafeNullInGame(ctx, 18_000L, false) { outcome = it })
+        assertFalse(outcome!!.flashedPolarity33ms)
+        assertFalse(ZeroShizukuFlushCoordinator.executeAutoSafeNullInGame(ctx, 17_000L, true))
+    }
+
 }

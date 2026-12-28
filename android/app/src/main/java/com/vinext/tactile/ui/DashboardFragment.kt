@@ -1,6 +1,10 @@
 package com.vinext.tactile.ui
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -10,17 +14,23 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.materialswitch.MaterialSwitch
+import com.vinext.tactile.BuildConfig
 import com.vinext.tactile.R
 import com.vinext.tactile.ViNextTactileApp
 import com.vinext.tactile.core.ContextModeSwitcher
 import com.vinext.tactile.core.ForegroundGameMonitor
 import com.vinext.tactile.core.HardwareProfiler
 import com.vinext.tactile.core.NativeTactileEngine
+import com.vinext.tactile.core.NotificationPermissionGate
+import com.vinext.tactile.core.HeatGuardHysteresis
+import com.vinext.tactile.core.BatteryThermalWarningGate
 import com.vinext.tactile.core.OtaUpdateChecker
 import com.vinext.tactile.core.OtaUpdateManager
 import com.vinext.tactile.core.SubstrateBridgeClient
@@ -42,6 +52,10 @@ class DashboardFragment : Fragment() {
     private lateinit var btnInstallPlugin: MaterialButton
     private lateinit var btnResetSafety: MaterialButton
     private lateinit var rvGames: RecyclerView
+    private var profilePoints = 10
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { refreshNotificationPermission() }
 
     private val telemetryRunnable = object : Runnable {
         override fun run() {
@@ -61,6 +75,16 @@ class DashboardFragment : Fragment() {
         val cfg = app.config
         val profile = HardwareProfiler.scan(requireContext(), cfg.detectedMaxPointers)
 
+        profilePoints = profile.maxPointers
+        view.findViewById<MaterialButton>(R.id.btn_notification_permission).setOnClickListener {
+            if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(
+                    requireContext(), Manifest.permission.POST_NOTIFICATIONS,
+                ) != PackageManager.PERMISSION_GRANTED
+            ) notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            else startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, requireContext().packageName))
+        }
+        refreshNotificationPermission()
         gauge = view.findViewById(R.id.pressure_gauge)
         tvStatus = view.findViewById(R.id.tv_shield_status)
         tvSummary = view.findViewById(R.id.tv_telemetry_summary)
@@ -84,9 +108,9 @@ class DashboardFragment : Fragment() {
         rvGames = view.findViewById(R.id.rv_games)
 
         tvBadge.text = if (profile.isReplacement5Pt) {
-            "v2.0 · ≤5 điểm chạm · Play Protect Clean"
+            "v${BuildConfig.VERSION_NAME} · ≤5 điểm · 35,8/36,2°C"
         } else {
-            "v2.0 · Pro-Gaming ${profile.refreshHz.toInt()}Hz"
+            "v${BuildConfig.VERSION_NAME} · Pro-Gaming ${profile.refreshHz.toInt()}Hz"
         }
 
         val switchMaster = view.findViewById<MaterialSwitch>(R.id.switch_master)
@@ -218,12 +242,19 @@ class DashboardFragment : Fragment() {
     override fun onResume() {
         super.onResume()
         refreshPluginCard()
+        refreshNotificationPermission()
         handler.post(telemetryRunnable)
     }
 
     override fun onPause() {
         handler.removeCallbacks(telemetryRunnable)
         super.onPause()
+    }
+
+    private fun refreshNotificationPermission() {
+        val label = view?.findViewById<TextView>(R.id.tv_notification_permission) ?: return
+        label.setText(if (NotificationPermissionGate.canPost(requireContext()))
+            R.string.notification_permission_granted else R.string.notification_permission_missing)
     }
 
     private fun refreshPluginCard() {
@@ -252,7 +283,7 @@ class DashboardFragment : Fragment() {
         val reading = ThermalTelemetry.read(ctx)
         val snap = NativeTactileEngine.getTelemetrySnapshot()
 
-        val icTemp = if (snap.icTempC > 1f) snap.icTempC else reading.tempC
+        val icTemp = if (NativeTactileEngine.isNativeLoaded && snap.icTempC > 1f) snap.icTempC else reading.tempC
         gauge.bufferPressure = snap.bufferPressure
         gauge.icTempC = icTemp
 
@@ -264,7 +295,9 @@ class DashboardFragment : Fragment() {
             snap.watchdogOpen -> "Watchdog 200ms đang mở (Fail-Open)"
             !cfg.masterEnabled -> getString(R.string.shield_paused)
             snap.afkActive -> "Chống AFK đang giữ sáng màn hình"
-            snap.flushRecommended -> "HeatGuard ≥38.5°C — Auto Safe-Null 1ms (không chớp)"
+            TactileOverlayService.status.protection?.autoEco == true -> "Auto-Eco · VSync 0 draw · Kiểm tra app nền; mục tiêu 32–34°C"
+            snap.predictiveActive -> "ADPF ≥0,75 · Safe-Null 1ms đón đầu (không chớp)"
+            snap.heatHystEngaged -> "HeatGuard theo hồ sơ · Auto Safe-Null 1ms (không chớp)"
             else -> getString(R.string.shield_active)
         }
 
@@ -278,13 +311,16 @@ class DashboardFragment : Fragment() {
             snap.droppedMirrors,
             stateBytes,
         )
-        val hystLabel = if (snap.heatHystEngaged) "KHÓA ≥38.5°C" else "Bình thường (<36.5°C)"
+        val thresholds = HeatGuardHysteresis.forPanel(profilePoints)
+        val hystLabel = if (snap.heatHystEngaged) "KHÓA ≥${thresholds.engageTempC}°C"
+            else "Siết từ ${thresholds.preheatTempC}°C; nhả <${thresholds.releaseTempC}°C"
         tvMezo.text = String.format(
-            "MeZO: β=%.4f · τ=%.1fms (%d lần) · HeatGuard: %s",
+            "MeZO: β=%.4f · τ=%.1fms (%d lần) · HeatGuard: %s · Lão hóa nhiệt ~%.2f×",
             snap.tunedBeta,
             snap.tunedTauMs,
             snap.mezoUpdates,
             hystLabel,
+            BatteryThermalWarningGate.agingFactor(reading.tempC),
         )
 
         val liveFgPkg = if (!snap.zeroDrain) ForegroundGameMonitor.getForegroundPackage(ctx) else null
@@ -297,7 +333,7 @@ class DashboardFragment : Fragment() {
         )
         tvContextMode.text = "Ngữ cảnh: ${modePolicy.mode.labelVi}"
         val wt = NativeTactileEngine.getWasmTelemetry()
-        val mult = NativeTactileEngine.evalWasmFilterSafe(icTemp, 0.8f, if (snap.stateSizeBytes > 0) 5 else 10)
+        val mult = NativeTactileEngine.evalWasmFilterSafe(icTemp, 0.8f, profilePoints)
         tvWasmStatus.text = if (wt.activeVersion > 0) {
             "bo_loc_cam_ung.vn v${wt.activeVersion} · hash ${wt.hashPrefixHex.take(8)} · hệ số=${String.format("%.2f", mult)} · swap=${wt.swapCount} · reject=${wt.rejectCount} · fuelTrap=${wt.fuelTrips}"
         } else {

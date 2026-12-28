@@ -1,5 +1,6 @@
 #include "vt_engine.h"
 #include <string.h>
+#include <math.h>
 
 /* Single-gate FFI entry guard (inspired by ViNext v11.0 vxs_gate_enter) */
 static inline bool vt_gate_enter(vt_engine_t *eng) {
@@ -96,6 +97,7 @@ void vt_engine_init(vt_engine_t *eng, const vt_config_t *cfg) {
     vt_ghost_mirror_reset(&eng->mirror);
     vt_mezo_reset(&eng->mezo, eng->cfg.beta, VT_LIF_TAU_MS);
     vt_heat_hyst_reset(&eng->heat_hyst);
+    vt_heat_hyst_configure_panel(&eng->heat_hyst, eng->cfg.max_pointers);
 }
 
 void vt_engine_configure(vt_engine_t *eng, const vt_config_t *cfg) {
@@ -105,6 +107,9 @@ void vt_engine_configure(vt_engine_t *eng, const vt_config_t *cfg) {
     }
     eng->cfg = *cfg;
     sanitize_config(&eng->cfg);
+    vt_heat_hyst_configure_panel(&eng->heat_hyst, eng->cfg.max_pointers);
+    float temp = fmaxf(eng->pino.battery_temp_c, eng->pino.ic_temp_c);
+    vt_heat_hyst_update(&eng->heat_hyst, temp);
     vt_gate_leave(eng);
 }
 
@@ -192,7 +197,7 @@ void vt_engine_process_touch_vsync(
         return;
     }
 
-    /* 4. PINO 1D Heat PDE periodic tick + HeatGuard Hysteresis (38.5°C / 36.5°C) */
+    /* 4. PINO + profile-specific HeatGuard + independent ADPF forecast. */
     float tighten = 0.0f;
     bool heat_engaged = false;
     if (eng->cfg.features & VT_FEAT_PINO_THERMAL) {
@@ -203,6 +208,13 @@ void vt_engine_process_touch_vsync(
         }
     }
     if (eng->cfg.features & VT_FEAT_HEAT_HYST) {
+        /* Expire ADPF even when PINO feature is switched off. */
+        if (eng->pino.headroom_valid && (ev->timestamp_us < eng->pino.headroom_sample_us ||
+            ev->timestamp_us - eng->pino.headroom_sample_us > VT_ADPF_MAX_AGE_US)) {
+            eng->pino.headroom_valid = 0u;
+        }
+        vt_heat_hyst_update_headroom(&eng->heat_hyst,
+            eng->pino.headroom_valid ? eng->pino.thermal_headroom : -1.0f);
         float eff_temp = (eng->pino.battery_temp_c > eng->pino.ic_temp_c)
             ? eng->pino.battery_temp_c
             : eng->pino.ic_temp_c;
@@ -211,14 +223,13 @@ void vt_engine_process_touch_vsync(
         if (preheat > tighten) {
             tighten = preheat;
         }
-        if (eff_temp >= VT_HEAT_PREHEAT_C) {
+        if (eff_temp >= eng->heat_hyst.preheat_c || eng->heat_hyst.predictive_active) {
             out->flags |= VT_OUT_FLAG_THERMAL_THROTTLE;
         }
-        if (heat_engaged) {
-            out->flags |= VT_OUT_FLAG_HEAT_HYST_ENGAGED;
-            if (vt_heat_hyst_should_auto_flush(&eng->heat_hyst, ev->timestamp_us / 1000ULL, VT_AUTO_FLUSH_COOLDOWN_MS)) {
-                out->flags |= VT_OUT_FLAG_FLUSH_RECOMMENDED;
-            }
+        if (heat_engaged) out->flags |= VT_OUT_FLAG_HEAT_HYST_ENGAGED;
+        if (eng->heat_hyst.predictive_active) out->flags |= VT_OUT_FLAG_ADPF_PREEMPTIVE;
+        if (vt_heat_hyst_should_auto_flush(&eng->heat_hyst, ev->timestamp_us / 1000ULL, VT_AUTO_FLUSH_COOLDOWN_MS)) {
+            out->flags |= VT_OUT_FLAG_FLUSH_RECOMMENDED;
         }
     }
     out->ic_temp_c = eng->pino.ic_temp_c;
@@ -418,26 +429,35 @@ void vt_engine_reset_mezo(vt_engine_t *eng) {
     vt_gate_leave(eng);
 }
 
-void vt_engine_update_thermal(
+void vt_engine_update_thermal_adpf(
     vt_engine_t *eng,
     uint64_t now_us,
     float battery_temp_c,
     float current_ma,
-    bool charging
+    bool charging,
+    float thermal_headroom
 ) {
     if (!vt_gate_enter(eng)) {
         vt_gate_leave(eng);
         return;
     }
     vt_pino_thermal_update(&eng->pino, now_us, battery_temp_c, current_ma, charging ? 1u : 0u);
+    vt_pino_thermal_set_headroom(&eng->pino, now_us, thermal_headroom);
     if (eng->cfg.features & VT_FEAT_HEAT_HYST) {
-        float eff_temp = (battery_temp_c > eng->pino.ic_temp_c) ? battery_temp_c : eng->pino.ic_temp_c;
+        float eff_temp = fmaxf(eng->pino.battery_temp_c, eng->pino.ic_temp_c);
         vt_heat_hyst_update(&eng->heat_hyst, eff_temp);
+        vt_heat_hyst_update_headroom(&eng->heat_hyst,
+            eng->pino.headroom_valid ? eng->pino.thermal_headroom : -1.0f);
     }
     if (eng->cfg.features & VT_FEAT_DBSCAN) {
         vt_dbscan_recluster(&eng->dbscan, eng->pino.ic_temp_c, eng->lif_fifo.buffer_pressure);
     }
     vt_gate_leave(eng);
+}
+
+void vt_engine_update_thermal(vt_engine_t *eng, uint64_t now_us,
+                              float battery_temp_c, float current_ma, bool charging) {
+    vt_engine_update_thermal_adpf(eng, now_us, battery_temp_c, current_ma, charging, NAN);
 }
 
 bool vt_engine_update_imu(
@@ -517,7 +537,14 @@ void vt_engine_get_telemetry(const vt_engine_t *eng, vt_telemetry_t *out) {
     out->battery_current_ma = eng->pino.battery_current_ma;
     out->buffer_pressure = eng->lif_fifo.buffer_pressure;
     out->lif_potential = eng->lif_fifo.membrane_v;
-    out->thermal_tighten = eng->pino.thermal_tighten;
+    out->preheat_tighten = (eng->cfg.features & VT_FEAT_HEAT_HYST)
+        ? vt_heat_hyst_preheat_tighten(&eng->heat_hyst,
+            fmaxf(eng->pino.battery_temp_c, eng->pino.ic_temp_c), eng->cfg.max_pointers) : 0.0f;
+    out->thermal_tighten = fmaxf(eng->pino.thermal_tighten, out->preheat_tighten);
+    out->thermal_headroom = eng->pino.thermal_headroom;
+    out->battery_aging_factor = eng->pino.battery_aging_factor;
+    out->headroom_valid = eng->pino.headroom_valid;
+    out->predictive_active = eng->heat_hyst.predictive_active;
     out->tuned_beta = eng->mezo.beta;
     out->tuned_tau_ms = eng->mezo.tau_ms;
     out->mezo_updates = eng->mezo.update_count;
@@ -532,7 +559,9 @@ void vt_engine_get_telemetry(const vt_engine_t *eng, vt_telemetry_t *out) {
     out->watchdog_open = eng->safety.watchdog_open;
     out->zero_drain = (uint8_t)(eng->cfg.screen_on ? 0u : 1u);
     out->heat_hyst_engaged = eng->heat_hyst.engaged;
-    out->flush_recommended = eng->mezo.flush_recommended;
+    out->flush_recommended = (uint8_t)(eng->mezo.flush_recommended ||
+        ((eng->cfg.features & VT_FEAT_HEAT_HYST) &&
+         (eng->heat_hyst.engaged || eng->heat_hyst.predictive_active)));
 }
 
 uint32_t vt_engine_state_size_bytes(void) {

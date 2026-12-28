@@ -1,5 +1,5 @@
-// ViNext Tactile v2.1.1 — Quy tắc lọc cảm ứng thích ứng viết bằng ngôn ngữ ViNext (.vn)
-// Hotfix Galaxy M51: siết lọc sớm từ >= 37.0°C cho màn hình thay thế <= 5 điểm chạm
+// ViNext Tactile v2.2.0 — Quy tắc lọc cảm ứng thích ứng viết bằng ngôn ngữ ViNext (.vn)
+// Hotfix Galaxy M51: siết lọc sớm từ >= 35.8°C cho màn hình thay thế <= 5 điểm chạm
 // @require ic_temp >= 0.0 && ic_temp <= 85.0
 // @require speed_px_ms >= 0.0 && speed_px_ms <= 50.0
 // @require max_pts >= 1 && max_pts <= 20
@@ -11,10 +11,10 @@ hàm tinh_nguong_loc(ic_temp: f32, speed_px_ms: f32, max_pts: i32) -> f32 {
     // Màn hình linh kiện <= 5 điểm chạm (FIFO 320B) cần siết dead-band chống nhiễu tĩnh điện
     nếu (max_pts <= 5) {
         he_so = 1.22;
-        nếu (ic_temp >= 38.5) {
+        nếu (ic_temp >= 36.2) {
             he_so = he_so + 0.42;
         } ngược_lại {
-            nếu (ic_temp >= 37.0) {
+            nếu (ic_temp >= 35.8) {
                 he_so = he_so + 0.24;
             }
         }
@@ -46,5 +46,5 @@ hàm tinh_nguong_loc(ic_temp: f32, speed_px_ms: f32, max_pts: i32) -> f32 {
 }
 
 hàm phien_ban() -> i32 {
-    trả_về 211;
+    trả_về 220;
 }

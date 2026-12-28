@@ -87,6 +87,12 @@ void vt_engine_update_thermal(
     bool charging
 );
 
+/* API 30+ normalized getThermalHeadroom(30) forecast, NAN if unavailable. */
+void vt_engine_update_thermal_adpf(
+    vt_engine_t *eng, uint64_t now_us, float battery_temp_c,
+    float current_ma, bool charging, float thermal_headroom
+);
+
 /* Feed IMU + proximity sample into anti-AFK guard; returns true if 150ms discharge triggered. */
 bool vt_engine_update_imu(
     vt_engine_t *eng,

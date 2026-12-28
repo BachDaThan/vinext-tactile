@@ -30,7 +30,13 @@ extern "C" {
 #define VT_DEFAULT_MAX_RATE_CPS    15.0f       /* >15 taps/sec debounce limit */
 #define VT_HEAT_HYST_ENGAGE_C      38.5f       /* Engage strict thermal guard */
 #define VT_HEAT_HYST_RELEASE_C     36.5f       /* Release hysteresis floor */
-#define VT_HEAT_PREHEAT_C          37.0f       /* Early progressive tighten on <=5pt panels */
+#define VT_HEAT_PREHEAT_C          37.0f       /* OEM preheat threshold */
+#define VT_HEAT_REPLACEMENT_PREHEAT_C 35.8f
+#define VT_HEAT_REPLACEMENT_ENGAGE_C  36.2f
+#define VT_HEAT_REPLACEMENT_RELEASE_C 35.0f
+#define VT_ADPF_PREEMPT_HEADROOM   0.75f
+#define VT_ADPF_MAX_AGE_US         20000000ULL /* Fail back to temperature if forecast goes stale */
+#define VT_BATTERY_WARNING_C       39.0f
 #define VT_AUTO_FLUSH_COOLDOWN_MS  18000ULL    /* 18 s cooldown for in-game Safe-Null flush */
 
 /* Hardware panel profile classification */
@@ -92,6 +98,7 @@ typedef struct vt_touch_output {
 #define VT_OUT_FLAG_ZERO_DRAIN         (1u << 5)
 #define VT_OUT_FLAG_HEAT_HYST_ENGAGED  (1u << 6)
 #define VT_OUT_FLAG_FLUSH_RECOMMENDED  (1u << 7)
+#define VT_OUT_FLAG_ADPF_PREEMPTIVE     (1u << 8)
 
 /* Feature bitmask configurable from Kotlin UI */
 #define VT_FEAT_ONE_EURO     (1u << 0)
@@ -153,6 +160,9 @@ typedef struct vt_telemetry {
     float    thermal_tighten;   /* [0..1] policy tightening from heat */
     float    tuned_beta;        /* MeZO-tuned 1€ beta */
     float    tuned_tau_ms;      /* MeZO-tuned LIF tau (ms) */
+    float    thermal_headroom;
+    float    battery_aging_factor;
+    float    preheat_tighten;
     uint32_t last_latency_ns;
     uint32_t active_pointers;
     uint32_t hotspot_cells;
@@ -162,7 +172,8 @@ typedef struct vt_telemetry {
     uint8_t  zero_drain;
     uint8_t  heat_hyst_engaged;
     uint8_t  flush_recommended;
-    uint8_t  pad_tel[2];
+    uint8_t  predictive_active;
+    uint8_t  headroom_valid;
 } vt_telemetry_t;
 
 /* Fast finite check avoiding libm macro quirks across C11/C++17 */

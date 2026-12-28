@@ -127,6 +127,69 @@ static void disaster_3_afk_table_and_pickup(void) {
     printf("  [BS-3] AFK table lock -> pickup 150ms discharge trigger OK\n");
 }
 
+/* The inherited suite had named BS-1/2/3/8/9/10; make previously
+ * unnumbered v2 safety contracts explicit as BS-4..7 without removing cases. */
+static void disaster_4_to_7_safety_contracts(void) {
+    vt_config_t cfg;
+    vt_config_init_default(&cfg, VT_PROFILE_REPLACEMENT_5PT);
+    cfg.features = VT_FEAT_ONE_EURO | VT_FEAT_PREDICTOR | VT_FEAT_VSYNC_LOCK;
+    vt_engine_t near, far;
+    vt_engine_init(&near, &cfg);
+    vt_engine_init(&far, &cfg);
+    vt_touch_output_t a, b;
+    for (uint64_t i = 0ULL; i < 200ULL; ++i) {
+        vt_touch_event_t ev = {100000ULL + i * 16000ULL, 0, i ? VT_ACTION_MOVE : VT_ACTION_DOWN,
+                              200.0f + (float)(i % 50ULL) * 8.0f, 1200.0f, 0.7f, 22.0f};
+        vt_engine_process_touch_vsync(&near, &ev, ev.timestamp_us + 1000ULL, &a);
+        vt_engine_process_touch_vsync(&far, &ev, ev.timestamp_us + 16000ULL, &b);
+        assert(a.decision == VT_DECISION_PASS && b.decision == VT_DECISION_PASS);
+        assert(vt_is_finite_f(a.predicted_x) && vt_is_finite_f(b.predicted_x));
+        assert(fabsf(a.predicted_x - a.filtered_x) <= fabsf(b.predicted_x - b.filtered_x) + 0.01f);
+    }
+    printf("  [BS-4] 200 flicks: VSync 1ms lead never exceeds 16ms lead, finite output OK\n");
+
+    cfg.features = VT_FEAT_GHOST_MIRROR;
+    vt_engine_init(&g_eng, &cfg);
+    vt_touch_event_t real = {100000ULL, 0, VT_ACTION_DOWN, 200.0f, 1200.0f, 0.7f, 22.0f};
+    vt_touch_event_t ghost = {101000ULL, 1, VT_ACTION_DOWN, 880.0f, 1200.0f, 0.25f, 16.0f};
+    vt_engine_process_touch(&g_eng, &real, &a); assert(a.decision == VT_DECISION_PASS);
+    vt_engine_process_touch(&g_eng, &ghost, &a); assert(a.decision == VT_DECISION_DROP_GHOST_MIRROR);
+    real.pointer_id = 2; real.timestamp_us = 102000ULL; real.x = 820.0f; real.y = 1700.0f;
+    vt_engine_process_touch(&g_eng, &real, &a); assert(a.decision == VT_DECISION_PASS);
+    ghost.timestamp_us = 103000ULL; ghost.action = VT_ACTION_UP;
+    vt_engine_process_touch(&g_eng, &ghost, &a); assert(a.decision == VT_DECISION_PASS);
+    printf("  [BS-5] Weak mirrored ghost rejected; asymmetric real thumb and UP preserved\n");
+
+    vt_config_init_default(&cfg, VT_PROFILE_REPLACEMENT_5PT);
+    vt_engine_init(&g_eng, &cfg);
+    vt_engine_update_thermal(&g_eng, 1000000ULL, 36.4f, -500.0f, false);
+    for (uint64_t i = 1ULL; i <= 100ULL; ++i) {
+        vt_engine_notify_manual_discharge(&g_eng, 1000000ULL + i * 3000000ULL);
+        assert(g_eng.mezo.beta >= 0.004f && g_eng.mezo.beta <= 0.060f);
+        assert(g_eng.mezo.tau_ms >= 8.0f && g_eng.mezo.tau_ms <= 28.0f);
+    }
+    assert(g_eng.mezo.update_count == 100ULL);
+    vt_engine_reset_mezo(&g_eng);
+    assert(g_eng.mezo.beta == cfg.beta && g_eng.mezo.tau_ms == VT_LIF_TAU_MS);
+    printf("  [BS-6] 100 thermal/manual MeZO updates bounded; explicit reset restores defaults\n");
+
+    /* Screen-off bypass must not allocate/track new touches; emergency remains
+     * available after wake even with invalid thermal telemetry. */
+    vt_engine_set_screen_on(&g_eng, false);
+    real.timestamp_us = 400000000ULL; real.action = VT_ACTION_MOVE;
+    vt_engine_process_touch(&g_eng, &real, &a);
+    assert(a.decision == VT_DECISION_BYPASS_DISABLED && (a.flags & VT_OUT_FLAG_ZERO_DRAIN));
+    vt_engine_update_thermal_adpf(&g_eng, 401000000ULL, NAN, INFINITY, false, NAN);
+    assert(vt_is_finite_f(g_eng.pino.ic_temp_c) && !g_eng.pino.headroom_valid);
+    vt_engine_set_screen_on(&g_eng, true);
+    assert(!vt_engine_update_volume_keys(&g_eng, 402000ULL, true, true));
+    assert(vt_engine_update_volume_keys(&g_eng, 403500ULL, true, true));
+    real.timestamp_us = 404000000ULL;
+    vt_engine_process_touch(&g_eng, &real, &a);
+    assert(a.decision == VT_DECISION_BYPASS_FAIL_OPEN && (a.flags & VT_OUT_FLAG_EMERGENCY_BYPASS));
+    printf("  [BS-7] Screen-off/wake + invalid telemetry preserves 1.5s emergency fail-open\n");
+}
+
 /* Hidden Edge-Case Suite: NaN/Inf, negative/huge pointer IDs, clock backwards, extreme temp */
 static void hidden_edge_case_suite(void) {
     vt_config_t cfg;
@@ -183,7 +246,7 @@ static void hidden_edge_case_suite(void) {
 }
 
 /* BS-10: Galaxy M51 field bug reproduction — 5-pt 320B FIFO, 34C -> 39.1C ramp
- * Verifies: pre-heat tightening engages at >=37.0C, HeatGuard auto-flush triggers at >=38.5C
+ * Retained storm scenario: v2.2 preheat/latch now engage earlier, at 35.8C/36.2C
  * with 18s cooldown (no spamming), ghost storm heavily dropped, real touches blocked <1%. */
 static void disaster_10_galaxy_m51_39c_match(void) {
     vt_config_t cfg;
@@ -203,12 +266,12 @@ static void disaster_10_galaxy_m51_39c_match(void) {
     assert(pre_34 == 0.0f);
     assert(eng.heat_hyst.engaged == 0u);
 
-    /* Mid game: 37.3C — early progressive tightening active BEFORE 38.5C latch */
+    /* Mid game: 37.3C — v2.2 replacement latch must already be ON. */
     t_us += 2000000ULL;
     vt_engine_update_thermal(&eng, t_us, 37.3f, -1500.0f, false);
     float pre_373 = vt_heat_hyst_preheat_tighten(&eng.heat_hyst, 37.3f, 5u);
     assert(pre_373 > 0.05f);
-    assert(eng.heat_hyst.engaged == 0u);
+    assert(eng.heat_hyst.engaged == 1u); /* v2.2: replacement latch already engaged at 36.2C */
 
     /* Late game: Galaxy M51 exact reading — Battery 39.1C, predicted IC ~38.6C */
     for (int s = 0; s < 6; ++s) {
@@ -277,11 +340,70 @@ static void disaster_10_galaxy_m51_39c_match(void) {
            pre_373, auto_flush_flags, ghost_dropped, ghost_total, real_block_pct);
 }
 
+/* BS-11: deterministic M51 5pt / 320 B mild-heat ramp, in both light daily
+ * policy and full game policy. Native flags request Tier-1 only; Android tests
+ * check actual coordinator duration/flash policy, not a fictitious C gesture. */
+static void disaster_11_m51_mild_heat(void) {
+    for (unsigned int mode = 0u; mode < 2u; ++mode) {
+        vt_config_t cfg;
+        vt_config_init_default(&cfg, VT_PROFILE_REPLACEMENT_5PT);
+        if (mode == 0u) cfg.features = VT_FEAT_ONE_EURO | VT_FEAT_LIF_FIFO |
+            VT_FEAT_PINO_THERMAL | VT_FEAT_HEAT_HYST;
+        vt_engine_t eng;
+        vt_engine_init(&eng, &cfg);
+        assert(eng.cfg.max_pointers == 5u && eng.cfg.fifo_capacity_b == 320u);
+        vt_touch_output_t out;
+        uint64_t t = 1000000ULL;
+        uint64_t first_flush = 0ULL;
+        unsigned int flushes = 0u, real_total = 0u, real_blocked = 0u;
+        const float temps[] = {35.8f, 35.9f, 36.0f, 36.1f, 36.2f, 36.3f, 36.4f};
+        for (unsigned int k = 0u; k < sizeof(temps) / sizeof(temps[0]); ++k) {
+            vt_engine_update_thermal(&eng, t, temps[k], -300.0f, false);
+            assert(vt_heat_hyst_preheat_tighten(&eng.heat_hyst, temps[k], 5u) > 0.0f);
+            assert((eng.heat_hyst.engaged != 0u) == (k >= 4u));
+            for (unsigned int tap = 0u; tap < 5u; ++tap) {
+                for (unsigned int end = 0u; end < 2u; ++end) {
+                    vt_touch_event_t ev = {t, 0, end ? VT_ACTION_UP : VT_ACTION_DOWN,
+                        240.0f + (float)tap * 80.0f, 1400.0f, 0.65f, 24.0f};
+                    vt_engine_process_touch(&eng, &ev, &out);
+                    real_total++;
+                    if (out.decision != VT_DECISION_PASS) real_blocked++;
+                    assert(out.flags & VT_OUT_FLAG_THERMAL_THROTTLE);
+                    assert(out.buffer_pressure <= 1.0f);
+                    if (out.flags & VT_OUT_FLAG_FLUSH_RECOMMENDED) {
+                        assert(temps[k] >= 36.2f);
+                        first_flush = t;
+                        flushes++;
+                    }
+                    t += end ? 180000ULL : 20000ULL; /* 5 real taps/sec */
+                }
+            }
+        }
+        assert(first_flush != 0ULL && flushes == 1u);
+        vt_touch_event_t up = {first_flush + 17999000ULL, 0, VT_ACTION_UP,
+                              500.0f, 1400.0f, 0.65f, 24.0f};
+        vt_engine_process_touch(&eng, &up, &out);
+        assert(!(out.flags & VT_OUT_FLAG_FLUSH_RECOMMENDED));
+        up.timestamp_us = first_flush + 18000000ULL;
+        vt_engine_process_touch(&eng, &up, &out);
+        assert(out.flags & VT_OUT_FLAG_FLUSH_RECOMMENDED);
+        flushes++;
+        assert(real_blocked == 0u);
+        assert(eng.safety.watchdog_trips == 0ULL && !eng.safety.emergency_bypass);
+        printf("  [BS-11:%s] 5pt FIFO=320B 35.8->36.4C: preheat@35.8 latch@36.2 "
+               "Tier1-request cooldown=18000ms requests=%u real_block=%.2f%% (%u/%u)\n",
+               mode ? "RANKED_GAME" : "DAILY_READING", flushes,
+               100.0f * (float)real_blocked / (float)real_total, real_blocked, real_total);
+    }
+}
+
 int main(void) {
     disaster_1_storm_and_heat();
     disaster_2_lockup_rescue();
     disaster_3_afk_table_and_pickup();
+    disaster_4_to_7_safety_contracts();
     disaster_10_galaxy_m51_39c_match();
+    disaster_11_m51_mild_heat();
     hidden_edge_case_suite();
     printf("[PASS] All Black-Swan & Hidden Edge-Case tests passed!\n");
     return 0;

@@ -16,8 +16,8 @@ android {
         applicationId = "com.vinext.tactile.plugin"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "2.1.1"
+        versionCode = 6
+        versionName = "2.2.0"
     }
 
     // MUST be signed with the EXACT SAME PKCS12 keystore as :app so
@@ -35,8 +35,11 @@ android {
         ?.trimEnd('\r', '\n')
         ?.takeIf { it.isNotEmpty() }
 
+    require(envKeyPassword == null || envStorePassword == null || envKeyPassword == envStorePassword) {
+        "JDK 17 PKCS12 requires KEY_PASSWORD == KEYSTORE_PASSWORD; refusing key rotation"
+    }
     val releaseSigningConfig = if (envKeystoreBase64 != null && envStorePassword != null && envKeyAlias != null) {
-        val keystoreFile = File(releaseSigningDir, "release.jks")
+        val keystoreFile = File(releaseSigningDir, "release.p12")
         val decodedBytes = Base64.getDecoder().decode(envKeystoreBase64)
         releaseSigningDir.mkdirs()
         if (!keystoreFile.exists() || !keystoreFile.readBytes().contentEquals(decodedBytes)) {

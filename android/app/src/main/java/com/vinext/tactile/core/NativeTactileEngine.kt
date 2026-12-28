@@ -40,6 +40,7 @@ object NativeTactileEngine {
     const val OUT_FLAG_ZERO_DRAIN = 1 shl 5
     const val OUT_FLAG_HEAT_HYST_ENGAGED = 1 shl 6
     const val OUT_FLAG_FLUSH_RECOMMENDED = 1 shl 7
+    const val OUT_FLAG_ADPF_PREEMPTIVE = 1 shl 8
 
     @Volatile
     var isNativeLoaded: Boolean = false
@@ -77,12 +78,17 @@ object NativeTactileEngine {
         val zeroDrain: Boolean = false,
         val heatHystEngaged: Boolean = false,
         val flushRecommended: Boolean = false,
+        val thermalHeadroom: Float = Float.NaN,
+        val batteryAgingFactor: Float = 1f,
+        val preheatTighten: Float = 0f,
+        val predictiveActive: Boolean = false,
+        val headroomValid: Boolean = false,
         val abiVersion: Int = 2,
-        val stateSizeBytes: Int = 2496,
+        val stateSizeBytes: Int = 0,
     )
 
     private val reusableOutBuf = FloatArray(8)
-    private val reusableTelBuf = FloatArray(19)
+    private val reusableTelBuf = FloatArray(24)
     private val reusableWasmBuf = LongArray(6)
 
     data class WasmTelemetry(
@@ -182,9 +188,17 @@ object NativeTactileEngine {
         nativeResetMezo()
     }
 
-    fun updateThermalSafe(nowUs: Long, batteryTempC: Float, currentMa: Float, charging: Boolean) {
+    fun updateThermalSafe(
+        nowUs: Long, batteryTempC: Float, currentMa: Float, charging: Boolean,
+        thermalHeadroom: Float = Float.NaN,
+    ) {
         if (!isNativeLoaded) return
-        nativeUpdateThermal(nowUs, batteryTempC, currentMa, charging)
+        nativeUpdateThermal(nowUs, batteryTempC, currentMa, charging, thermalHeadroom)
+    }
+
+    fun evalWasmDischargeSafe(noise: Float, tempC: Float, pickup: Boolean, maxPointers: Int): Boolean {
+        if (!isNativeLoaded) return false
+        return nativeEvalWasmDischarge(noise, tempC, pickup, maxPointers)
     }
 
     fun updateImuSafe(
@@ -255,6 +269,11 @@ object NativeTactileEngine {
             zeroDrain = (statusBits and 4) != 0,
             heatHystEngaged = (statusBits and 8) != 0,
             flushRecommended = (statusBits and 16) != 0,
+            thermalHeadroom = if (reusableTelBuf[23] >= 0.5f) reusableTelBuf[19] else Float.NaN,
+            batteryAgingFactor = reusableTelBuf[20],
+            preheatTighten = reusableTelBuf[21],
+            predictiveActive = reusableTelBuf[22] >= 0.5f,
+            headroomValid = reusableTelBuf[23] >= 0.5f,
             abiVersion = reusableTelBuf[18].toInt(),
             stateSizeBytes = nativeGetStateSizeBytes(),
         )
@@ -300,6 +319,7 @@ object NativeTactileEngine {
         batteryTempC: Float,
         currentMa: Float,
         charging: Boolean,
+        thermalHeadroom: Float,
     )
 
     private external fun nativeUpdateImu(
@@ -329,5 +349,6 @@ object NativeTactileEngine {
     private external fun nativeGetTelemetry(outTelemetry: FloatArray)
     private external fun nativeHotSwapWasmModule(vnm1Bytes: ByteArray, pkBytes: ByteArray): Int
     private external fun nativeEvalWasmFilter(icTemp: Float, speedPxMs: Float, maxPts: Int): Float
+    private external fun nativeEvalWasmDischarge(noise: Float, tempC: Float, pickup: Boolean, maxPointers: Int): Boolean
     private external fun nativeGetWasmTelemetry(out6: LongArray)
 }

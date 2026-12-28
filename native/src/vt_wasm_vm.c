@@ -649,14 +649,15 @@ float vt_wasm_eval_filter_mult(vt_wasm_hotswap_t *hs, float ic_temp, float speed
     return ret.v.f;
 }
 
-int vt_wasm_eval_should_discharge(vt_wasm_hotswap_t *hs, float noise_score, float ic_temp, int32_t pickup_flag, int fallback) {
+int vt_wasm_eval_should_discharge(vt_wasm_hotswap_t *hs, float noise_score, float ic_temp, int32_t pickup_flag, int32_t max_pts, int fallback) {
     if (!hs) return fallback;
-    vt_wasm_val_t args[3];
+    vt_wasm_val_t args[4];
     args[0].is_f32 = 1u; args[0].v.f = noise_score;
     args[1].is_f32 = 1u; args[1].v.f = ic_temp;
     args[2].is_f32 = 0u; args[2].v.i = pickup_flag;
+    args[3].is_f32 = 0u; args[3].v.i = max_pts;
     vt_wasm_val_t ret;
-    if (vt_wasm_call(hs, "co_nen_xa_tu", args, 3u, &ret, VT_WASM_FUEL_LIMIT, NULL) != VT_WASM_OK) {
+    if (vt_wasm_call(hs, "co_nen_xa_tu", args, 4u, &ret, VT_WASM_FUEL_LIMIT, NULL) != VT_WASM_OK) {
         return fallback;
     }
     return ret.v.i ? 1 : 0;

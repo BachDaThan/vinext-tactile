@@ -212,7 +212,7 @@ class TuningFragment : Fragment() {
         btnBattery.text = "${if (ignoringBat) "✓ " else ""}${getString(R.string.perm_battery)}"
 
         tvShizukuStatus.text = when {
-            hasPlugin -> "Zero-Shizuku 3 tầng: Safe-Null 1ms (Plugin) + Đảo cực OLED 33ms + HeatGuard 38.5°C/36.5°C"
+            hasPlugin -> "Zero-Shizuku 3 tầng: Safe-Null 1ms (Plugin) + Đảo cực OLED 33ms + HeatGuard ≤5 điểm: 35,8/36,2/<35°C; OEM: 37/38,5/<36,5°C"
             ShizukuDisplayBridge.hasShizukuPermission() -> "Đang có Shizuku UID 2000 (tùy chọn phụ) + Đảo cực OLED 33ms"
             else -> "Zero-Shizuku: Đang chạy Đảo cực OLED 33ms + Rollback C11 (cài Guard Plugin để mở khóa Safe-Null 1ms)"
         }

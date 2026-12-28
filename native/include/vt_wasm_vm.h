@@ -122,7 +122,7 @@ int vt_wasm_call(
 
 /* Convenience domain helpers matching vinext_dsl .vn signatures. */
 float vt_wasm_eval_filter_mult(vt_wasm_hotswap_t *hs, float ic_temp, float speed_px_ms, int32_t max_pts, float fallback);
-int   vt_wasm_eval_should_discharge(vt_wasm_hotswap_t *hs, float noise_score, float ic_temp, int32_t pickup_flag, int fallback);
+int   vt_wasm_eval_should_discharge(vt_wasm_hotswap_t *hs, float noise_score, float ic_temp, int32_t pickup_flag, int32_t max_pts, int fallback);
 int32_t vt_wasm_get_active_version(const vt_wasm_hotswap_t *hs);
 void vt_wasm_get_active_hash_prefix(const vt_wasm_hotswap_t *hs, uint8_t out8[8]);
 

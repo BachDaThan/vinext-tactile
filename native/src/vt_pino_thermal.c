@@ -1,5 +1,6 @@
 #include "vt_pino_thermal.h"
 #include <string.h>
+#include <math.h>
 
 /* Explicit 1D heat diffusion parameters (graphite spreader, CFL stable: r <= 0.48) */
 #define VT_PDE_DIFFUSIVITY_R   0.42f
@@ -15,6 +16,7 @@ void vt_pino_thermal_reset(vt_pino_thermal_state_t *st, float ambient_c) {
     st->battery_temp_c = init_t;
     st->ic_temp_c = init_t;
     st->thermal_tighten = 0.0f;
+    st->battery_aging_factor = vt_pino_battery_aging_factor(init_t);
 }
 
 static void step_pde(vt_pino_thermal_state_t *st, int substeps) {
@@ -68,6 +70,7 @@ void vt_pino_thermal_update(
     st->battery_temp_c = vt_clampf(battery_temp_c, -20.0f, 85.0f);
     st->battery_current_ma = vt_clampf(current_ma, -15000.0f, 15000.0f);
     st->charging = charging ? 1u : 0u;
+    st->battery_aging_factor = vt_pino_battery_aging_factor(st->battery_temp_c);
 
     int substeps = 24;
     if (st->last_step_us > 0ULL && now_us > st->last_step_us) {
@@ -80,7 +83,24 @@ void vt_pino_thermal_update(
     step_pde(st, substeps);
 }
 
+float vt_pino_battery_aging_factor(float battery_temp_c) {
+    if (!vt_is_finite_f(battery_temp_c)) return 1.0f;
+    /* Cold telemetry path only: one libm call per battery sample, never per touch. */
+    return exp2f((vt_clampf(battery_temp_c, -20.0f, 85.0f) - 25.0f) / 10.0f);
+}
+
+void vt_pino_thermal_set_headroom(vt_pino_thermal_state_t *st, uint64_t now_us, float headroom) {
+    st->headroom_valid = (uint8_t)(vt_is_finite_f(headroom) && headroom >= 0.0f);
+    st->thermal_headroom = st->headroom_valid ? vt_clampf(headroom, 0.0f, 4.0f) : 0.0f;
+    st->headroom_sample_us = now_us;
+}
+
 void vt_pino_thermal_tick(vt_pino_thermal_state_t *st, uint64_t now_us) {
+    if (st->headroom_valid && (now_us < st->headroom_sample_us ||
+        now_us - st->headroom_sample_us > VT_ADPF_MAX_AGE_US)) {
+        st->headroom_valid = 0u;
+        st->thermal_headroom = 0.0f;
+    }
     if (st->last_step_us == 0ULL) {
         st->last_step_us = now_us;
         return;

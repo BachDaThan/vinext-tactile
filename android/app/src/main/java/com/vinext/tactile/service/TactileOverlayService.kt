@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
@@ -23,6 +24,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
+import com.vinext.tactile.BuildConfig
 import com.vinext.tactile.R
 import com.vinext.tactile.ViNextTactileApp
 import com.vinext.tactile.core.AfkGuardController
@@ -31,6 +33,12 @@ import com.vinext.tactile.core.ForegroundGameMonitor
 import com.vinext.tactile.core.HardwareProfiler
 import com.vinext.tactile.core.NativeTactileEngine
 import com.vinext.tactile.core.ThermalTelemetry
+import com.vinext.tactile.core.ThermalHeadroomReader
+import com.vinext.tactile.core.ThermalProtectionController
+import com.vinext.tactile.core.ThermalProtectionState
+import com.vinext.tactile.core.ThermalWarningNotifier
+import com.vinext.tactile.core.NotificationPermissionGate
+import com.vinext.tactile.core.OtaUpdateManager
 import com.vinext.tactile.core.ZeroShizukuFlushCoordinator
 import com.vinext.tactile.ui.MainActivity
 import com.vinext.tactile.ui.TouchRippleOverlayView
@@ -46,6 +54,13 @@ class TactileOverlayService : Service() {
     private var screenOn = true
     private var currentAfkActive = false
     private var activeMode = ContextModeSwitcher.Mode.DAILY_READING
+    private val protection = ThermalProtectionController()
+    private lateinit var headroomReader: ThermalHeadroomReader
+    private var autoEcoActive = false
+    private var profiledPoints = -1
+    private var polls = 0L
+    private var autoSafeNullRequests = 0L
+    private var batteryHeatWarnings = 0L
 
     private val autoDimRunnable = Runnable {
         floatingBtn?.animate()?.alpha(0.28f)?.setDuration(300L)?.start()
@@ -56,53 +71,67 @@ class TactileOverlayService : Service() {
             val ctx = this@TactileOverlayService
             val cfg = (application as ViNextTactileApp).config
             val reading = ThermalTelemetry.read(ctx)
+            val nowMs = SystemClock.elapsedRealtime()
             val nowUs = SystemClock.elapsedRealtimeNanos() / 1000L
+            val headroom = if (screenOn) headroomReader.read(nowMs) else Float.NaN
             val fgPkg = if (screenOn) ForegroundGameMonitor.getForegroundPackage(ctx) else null
             val policy = ContextModeSwitcher.resolve(
-                screenOn = screenOn,
-                foregroundPackage = fgPkg,
-                allowlist = cfg.autoActivatePackages,
-                userFeaturesMask = cfg.featuresMask,
-                context = ctx,
+                screenOn, fgPkg, cfg.autoActivatePackages, cfg.featuresMask, ctx,
             )
             val isRanked = policy.mode == ContextModeSwitcher.Mode.RANKED_GAME
-            if (policy.mode != activeMode) {
-                activeMode = policy.mode
-                val profile = HardwareProfiler.scan(ctx, cfg.detectedMaxPointers)
-                val tightDeadBand = if (isRanked && reading.tempC >= 37.0f) {
-                    profile.recommendedDeadBandPx * 1.25f
-                } else {
-                    profile.recommendedDeadBandPx
-                }
-                NativeTactileEngine.configureSafe(
-                    enabled = cfg.masterEnabled && !policy.zeroCpuHibernate,
-                    featuresMask = policy.featuresMask,
-                    deadBandPx = tightDeadBand,
-                    predictionMs = profile.recommendedPredictionMs,
-                    palmMajorPx = profile.recommendedPalmMajorPx,
-                    maxTapRateCps = 15f,
+            activeMode = policy.mode
+            val profile = HardwareProfiler.scan(ctx, cfg.detectedMaxPointers)
+            if (profiledPoints != profile.maxPointers) {
+                profiledPoints = profile.maxPointers
+                NativeTactileEngine.initSafe(
+                    profile.profileCode, profile.widthPx.toFloat(), profile.heightPx.toFloat(),
+                    profile.refreshHz, profile.statusBarPx, profile.navBarPx,
+                    profile.maxPointers, profile.estimatedFifoBytes,
                 )
             }
-
-            // In SCREEN_OFF zero-drain mode, skip non-charging thermal polling to save battery
+            // Configure the initial DAILY_READING policy too, and apply live settings
+            // without waiting for a foreground-package transition.
+            NativeTactileEngine.configureSafe(
+                enabled = cfg.masterEnabled && !policy.zeroCpuHibernate,
+                featuresMask = policy.featuresMask,
+                deadBandPx = profile.recommendedDeadBandPx,
+                predictionMs = profile.recommendedPredictionMs,
+                palmMajorPx = profile.recommendedPalmMajorPx,
+                maxTapRateCps = 15f,
+            )
+            NativeTactileEngine.setScreenOnSafe(screenOn)
+            val state = protection.update(reading, headroom, profile.maxPointers, isRanked, screenOn, nowMs)
             if (screenOn || reading.charging) {
-                NativeTactileEngine.updateThermalSafe(
-                    nowUs,
-                    reading.tempC,
-                    reading.currentMa,
-                    reading.charging,
-                )
-                val snap = NativeTactileEngine.getTelemetrySnapshot()
-                // Early tightening & Auto Safe-Null Flush (18s cooldown, NO 33ms flash in RANKED_GAME!)
-                if (screenOn && cfg.masterEnabled && (snap.heatHystEngaged || reading.tempC >= 38.5f)) {
-                    ZeroShizukuFlushCoordinator.executeAutoSafeNullInGame(
-                        context = ctx,
-                        nowMs = SystemClock.uptimeMillis(),
-                        isRankedGame = isRanked,
-                    )
-                }
+                NativeTactileEngine.updateThermalSafe(nowUs, reading.tempC, reading.currentMa, reading.charging, headroom)
             }
-            handler.postDelayed(this, if (screenOn) 2500L else 15_000L)
+            val snap = NativeTactileEngine.getTelemetrySnapshot()
+            val nativeHeat = snap.heatHystEngaged || snap.predictiveActive
+            if (screenOn && cfg.masterEnabled &&
+                (policy.featuresMask and NativeTactileEngine.FEAT_HEAT_HYST) != 0 &&
+                (state.requestSafeNull || nativeHeat)
+            ) {
+                if (ZeroShizukuFlushCoordinator.executeAutoSafeNullInGame(
+                        context = ctx, nowMs = nowMs, isRankedGame = isRanked,
+                    )) autoSafeNullRequests++
+            }
+            if (cfg.masterEnabled && state.warnBatteryHeat) {
+                ThermalWarningNotifier.show(ctx, state.agingFactor)
+                batteryHeatWarnings++
+            }
+            if (autoEcoActive != state.autoEco) {
+                autoEcoActive = state.autoEco
+                syncOverlayViews()
+            }
+            polls++
+            val interval = if (screenOn && nativeHeat) 2_500L else state.pollIntervalMs
+            status = ProtectionStatus(true, polls, profile.maxPointers, reading.tempC,
+                state.copy(pollIntervalMs = interval), autoSafeNullRequests, batteryHeatWarnings)
+            updateNotification(when {
+                !screenOn -> getString(R.string.notif_zero_drain)
+                autoEcoActive -> getString(R.string.notif_auto_eco)
+                else -> getString(R.string.notif_running_text)
+            })
+            handler.postDelayed(this, interval)
         }
     }
 
@@ -113,18 +142,22 @@ class TactileOverlayService : Service() {
                     screenOn = false
                     NativeTactileEngine.setScreenOnSafe(false)
                     afkController?.stop()
+                    syncOverlayViews()
+                    scheduleThermalPoll()
                     updateNotification(getString(R.string.notif_zero_drain))
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     screenOn = true
                     NativeTactileEngine.setScreenOnSafe(true)
                     val cfg = (application as ViNextTactileApp).config
-                    if (cfg.isFeatureEnabled(NativeTactileEngine.FEAT_AFK_GUARD)) {
+                    if (screenOn && cfg.isFeatureEnabled(NativeTactileEngine.FEAT_AFK_GUARD)) {
                         afkController?.start()
                     }
+                    syncOverlayViews()
+                    scheduleThermalPoll()
                     updateNotification(getString(R.string.notif_running_text))
                 }
-                ACTION_SAFETY_CHANGED -> syncOverlayViews()
+                ACTION_SAFETY_CHANGED -> { syncOverlayViews(); scheduleThermalPoll() }
             }
         }
     }
@@ -132,6 +165,11 @@ class TactileOverlayService : Service() {
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        val power = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        screenOn = power?.isInteractive ?: true
+        headroomReader = ThermalHeadroomReader(power)
+        OtaUpdateManager.loadBundledRules(this)
+        status = ProtectionStatus(running = true)
         createNotificationChannel()
         startForegroundSafe(getString(R.string.notif_running_text))
 
@@ -154,17 +192,18 @@ class TactileOverlayService : Service() {
                 updateFloatingKeepScreenOn(active)
             },
             onPickupDischarge = {
-                ZeroShizukuFlushCoordinator.execute(this, manualTrigger = false)
+                ZeroShizukuFlushCoordinator.execute(this, manualTrigger = false,
+                    suppressFlashInGame = activeMode == ContextModeSwitcher.Mode.RANKED_GAME)
             },
         )
 
         val cfg = (application as ViNextTactileApp).config
-        if (cfg.isFeatureEnabled(NativeTactileEngine.FEAT_AFK_GUARD)) {
+        if (screenOn && cfg.isFeatureEnabled(NativeTactileEngine.FEAT_AFK_GUARD)) {
             afkController?.start()
         }
 
         syncOverlayViews()
-        handler.post(thermalPollRunnable)
+        scheduleThermalPoll()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -174,14 +213,16 @@ class TactileOverlayService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_DISCHARGE -> {
-                ZeroShizukuFlushCoordinator.execute(this, manualTrigger = true)
+                ZeroShizukuFlushCoordinator.execute(this, manualTrigger = true,
+                    suppressFlashInGame = activeMode == ContextModeSwitcher.Mode.RANKED_GAME)
             }
-            ACTION_SYNC -> syncOverlayViews()
+            ACTION_SYNC -> { syncOverlayViews(); scheduleThermalPoll() }
         }
         return START_STICKY
     }
 
     override fun onDestroy() {
+        status = status.copy(running = false)
         handler.removeCallbacksAndMessages(null)
         afkController?.stop()
         removeFloatingButton()
@@ -196,6 +237,11 @@ class TactileOverlayService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private fun scheduleThermalPoll() {
+        handler.removeCallbacks(thermalPollRunnable)
+        handler.post(thermalPollRunnable)
+    }
+
     private fun syncOverlayViews() {
         val cfg = (application as ViNextTactileApp).config
         if (!Settings.canDrawOverlays(this)) {
@@ -203,12 +249,12 @@ class TactileOverlayService : Service() {
             removeRippleOverlay()
             return
         }
-        if (cfg.floatingDischargeEnabled && cfg.masterEnabled) {
+        if (screenOn && cfg.floatingDischargeEnabled && cfg.masterEnabled) {
             showFloatingButton()
         } else {
             removeFloatingButton()
         }
-        if (cfg.rippleEnabled && cfg.masterEnabled) {
+        if (screenOn && !autoEcoActive && cfg.rippleEnabled && cfg.masterEnabled) {
             showRippleOverlay()
         } else {
             removeRippleOverlay()
@@ -272,7 +318,8 @@ class TactileOverlayService : Service() {
                 MotionEvent.ACTION_UP -> {
                     if (!moved) {
                         v.performClick()
-                        ZeroShizukuFlushCoordinator.execute(this, manualTrigger = true)
+                        ZeroShizukuFlushCoordinator.execute(this, manualTrigger = true,
+                    suppressFlashInGame = activeMode == ContextModeSwitcher.Mode.RANKED_GAME)
                     }
                     // Auto-dim after 3 seconds so it never blocks the mini-map
                     handler.postDelayed(autoDimRunnable, 3000L)
@@ -346,6 +393,7 @@ class TactileOverlayService : Service() {
 
     private fun removeRippleOverlay() {
         rippleOverlay?.let {
+            it.setRenderingEnabled(false)
             try {
                 windowManager?.removeView(it)
             } catch (_: IllegalArgumentException) {
@@ -374,7 +422,7 @@ class TactileOverlayService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_discharge)
-            .setContentTitle(getString(R.string.notif_running_title))
+            .setContentTitle(getString(R.string.notif_running_title, BuildConfig.VERSION_NAME))
             .setContentText(text)
             .setContentIntent(openIntent)
             .setOngoing(true)
@@ -392,11 +440,26 @@ class TactileOverlayService : Service() {
     }
 
     private fun updateNotification(text: String) {
+        if (!NotificationPermissionGate.canPost(this)) return
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        nm.notify(NOTIF_ID, buildNotification(text))
+        try { nm.notify(NOTIF_ID, buildNotification(text)) } catch (_: SecurityException) { /* Revoked mid-poll. */ }
     }
 
+    data class ProtectionStatus(
+        val running: Boolean = false,
+        val thermalPolls: Long = 0L,
+        val maxPointers: Int = 0,
+        val batteryTempC: Float = Float.NaN,
+        val protection: ThermalProtectionState? = null,
+        val autoSafeNullRequests: Long = 0L,
+        val batteryHeatWarnings: Long = 0L,
+    )
+
     companion object {
+        @Volatile
+        var status = ProtectionStatus()
+            private set
+
         const val CHANNEL_ID = "vinext_tactile_shield"
         const val NOTIF_ID = 1001
         const val ACTION_START = "com.vinext.tactile.action.START"

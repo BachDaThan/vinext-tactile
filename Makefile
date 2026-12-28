@@ -17,9 +17,10 @@ CORE_SRCS := \
 PQ_SRCS := native/src/vt_pq_verify.c
 WASM_SRCS := native/src/vt_wasm_vm.c
 
+HEADERS := $(wildcard native/include/*.h)
 BIN_DIR := native/bin
 
-.PHONY: all pq-tool wasm-rules test bench zero-alloc-check validate clean
+.PHONY: all pq-tool wasm-rules verify-assets test bench zero-alloc-check validate check test-kvm clean
 
 all: $(BIN_DIR)/test_unit_core $(BIN_DIR)/test_digital_twin $(BIN_DIR)/test_black_swan $(BIN_DIR)/test_pq_ota $(BIN_DIR)/pq_sign_tool $(BIN_DIR)/test_wasm_vm
 
@@ -28,23 +29,23 @@ pq-tool: $(BIN_DIR)/pq_sign_tool
 $(BIN_DIR):
 	mkdir -p $(BIN_DIR)
 
-$(BIN_DIR)/test_unit_core: $(CORE_SRCS) native/tests/test_unit_core.c | $(BIN_DIR)
-	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS)
+$(BIN_DIR)/test_unit_core: $(CORE_SRCS) native/tests/test_unit_core.c $(HEADERS) | $(BIN_DIR)
+	$(CC) $(CFLAGS) $(filter %.c,$^) -o $@ $(LDFLAGS)
 
-$(BIN_DIR)/test_digital_twin: $(CORE_SRCS) native/tests/test_digital_twin.c | $(BIN_DIR)
-	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS)
+$(BIN_DIR)/test_digital_twin: $(CORE_SRCS) native/tests/test_digital_twin.c $(HEADERS) | $(BIN_DIR)
+	$(CC) $(CFLAGS) $(filter %.c,$^) -o $@ $(LDFLAGS)
 
-$(BIN_DIR)/test_black_swan: $(CORE_SRCS) native/tests/test_black_swan.c | $(BIN_DIR)
-	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS)
+$(BIN_DIR)/test_black_swan: $(CORE_SRCS) native/tests/test_black_swan.c $(HEADERS) | $(BIN_DIR)
+	$(CC) $(CFLAGS) $(filter %.c,$^) -o $@ $(LDFLAGS)
 
-$(BIN_DIR)/test_pq_ota: $(PQ_SRCS) native/tests/test_pq_ota.c | $(BIN_DIR)
-	$(CC) -std=c11 -O3 -Wall -Wextra -Werror -Inative/include $^ -o $@ $(LDFLAGS)
+$(BIN_DIR)/test_pq_ota: $(PQ_SRCS) native/tests/test_pq_ota.c $(HEADERS) | $(BIN_DIR)
+	$(CC) -std=c11 -O3 -Wall -Wextra -Werror -Inative/include $(filter %.c,$^) -o $@ $(LDFLAGS)
 
-$(BIN_DIR)/pq_sign_tool: $(PQ_SRCS) scripts/pq_sign_tool.c | $(BIN_DIR)
-	$(CC) -std=c11 -O3 -Wall -Wextra -Werror -Inative/include $^ -o $@ $(LDFLAGS)
+$(BIN_DIR)/pq_sign_tool: $(PQ_SRCS) scripts/pq_sign_tool.c $(HEADERS) | $(BIN_DIR)
+	$(CC) -std=c11 -O3 -Wall -Wextra -Werror -Inative/include $(filter %.c,$^) -o $@ $(LDFLAGS)
 
-$(BIN_DIR)/test_wasm_vm: $(PQ_SRCS) $(WASM_SRCS) native/tests/test_wasm_vm.c | $(BIN_DIR)
-	$(CC) -std=c11 -O3 -Wall -Wextra -Werror -Inative/include $^ -o $@ $(LDFLAGS) -pthread
+$(BIN_DIR)/test_wasm_vm: $(PQ_SRCS) $(WASM_SRCS) native/tests/test_wasm_vm.c $(HEADERS) | $(BIN_DIR)
+	$(CC) -std=c11 -O3 -Wall -Wextra -Werror -Inative/include $(filter %.c,$^) -o $@ $(LDFLAGS) -pthread
 
 wasm-rules: $(BIN_DIR)/pq_sign_tool
 	python3 scripts/compile_vn_wasm.py \
@@ -52,12 +53,12 @@ wasm-rules: $(BIN_DIR)/pq_sign_tool
 		--sign-vnm1 $(BIN_DIR)/tactile_rules.wasm.vnm1 \
 		--out-pub $(BIN_DIR)/tactile_rules.slhdsa.pub \
 		--pq-tool $(BIN_DIR)/pq_sign_tool \
-		--rules-version 211
+		--rules-version 220
 	python3 scripts/compile_vn_wasm.py --emit-infinite-loop $(BIN_DIR)/evil_loop.wasm
 
 zero-alloc-check:
 	@echo "[CHECK] Verifying zero dynamic allocation symbols in native/src/*.c..."
-	@! grep -rnE '\b(malloc|calloc|realloc|free|aligned_alloc|strdup)\s*\(' native/src/ native/include/
+	@! grep -rnE '\b(malloc|calloc|realloc|free|aligned_alloc|strdup|mmap)\s*\(' native/src/ native/include/
 	@echo "[CHECK] Verifying zero anti-cheat forbidden syscalls/hooks..."
 	@! grep -rnE '\b(ptrace|LD_PRELOAD|process_vm_readv|process_vm_writev|dlopen)\b' native/ android/app/src/main/cpp/
 	@echo "[CHECK] Compiling native core + PQ verifier + Wasm VM with -O3 and inspecting undefined symbols..."
@@ -68,8 +69,8 @@ zero-alloc-check:
 	@! nm -u $(BIN_DIR)/vt_*.o | grep -E '\b(malloc|calloc|realloc|free|mmap)\b'
 	@echo "[PASS] Zero-allocation & anti-cheat static checks passed!"
 
-test: all wasm-rules zero-alloc-check
-	@echo "=== [1/5] C11 Core Unit Tests (v2.1) ==="
+test: all wasm-rules zero-alloc-check verify-assets
+	@echo "=== [1/5] C11 Core Unit Tests (v2.2.0) ==="
 	./$(BIN_DIR)/test_unit_core
 	@echo "=== [2/5] Faulty-Screen Digital Twin (Tier 1) ==="
 	./$(BIN_DIR)/test_digital_twin
@@ -79,6 +80,20 @@ test: all wasm-rules zero-alloc-check
 	./$(BIN_DIR)/test_pq_ota
 	@echo "=== [5/5] WebAssembly 1.0 0-libc VM, BS-8 (Fuel/Tamper) & BS-9 (Hot-Swap) ==="
 	./$(BIN_DIR)/test_wasm_vm
+
+	@echo "=== Independent WebAssembly Runtime + CI Result Gate Tests ==="
+	node scripts/test_rules.mjs
+	python3 scripts/test_test_results.py
+	@echo "[PASS] Native + Wasm + asset + CI-gate suites: hard_failures=0 skipped=0"
+
+verify-assets: $(BIN_DIR)/pq_sign_tool
+	python3 scripts/verify_rules_assets.py
+
+check:
+	bash scripts/check_local.sh
+
+test-kvm:
+	bash scripts/run_kvm_tests.sh
 
 validate:
 	python3 scripts/validate_repo.py

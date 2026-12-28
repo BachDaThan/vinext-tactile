@@ -27,14 +27,14 @@ typedef struct {
     vt_wasm_hotswap_t *hs;
     const uint8_t *wasm;
     uint32_t len;
-    volatile int stop;
+    int stop;
     uint64_t swaps_done;
 } swapper_ctx_t;
 
 static void *swapper_thread(void *arg) {
     swapper_ctx_t *ctx = (swapper_ctx_t *)arg;
     uint32_t ver = 212u;
-    while (!ctx->stop) {
+    while (!__atomic_load_n(&ctx->stop, __ATOMIC_ACQUIRE)) {
         int rc = vt_wasm_hotswap_raw(ctx->hs, ctx->wasm, ctx->len, ver++);
         assert(rc == VT_WASM_OK);
         ctx->swaps_done++;
@@ -50,18 +50,18 @@ int main(void) {
 
     vt_wasm_hotswap_init(&hs);
 
-    /* 1. Load compiled ViNext v2.1.1 (.vn -> .wasm) module */
+    /* 1. Load compiled ViNext v2.2.0 (.vn -> .wasm) module */
     size_t wlen = read_file_buf("native/bin/tactile_rules.wasm", wasm_buf, sizeof(wasm_buf));
     assert(wlen > 8u && wlen < VT_WASM_MAX_MODULE);
-    assert(vt_wasm_hotswap_raw(&hs, wasm_buf, (uint32_t)wlen, 211u) == VT_WASM_OK);
+    assert(vt_wasm_hotswap_raw(&hs, wasm_buf, (uint32_t)wlen, 220u) == VT_WASM_OK);
 
     /* 2. Functional correctness of Vietnamese DSL exports (Galaxy M51 hotfix) */
     vt_wasm_val_t ret;
     uint32_t steps = 0u;
     assert(vt_wasm_call(&hs, "phien_ban", NULL, 0u, &ret, VT_WASM_FUEL_LIMIT, &steps) == VT_WASM_OK);
-    assert(ret.v.i == 211);
+    assert(ret.v.i == 220);
 
-    float preheat_5pt = vt_wasm_eval_filter_mult(&hs, 37.2f, 0.5f, 5, -1.0f);
+    float preheat_5pt = vt_wasm_eval_filter_mult(&hs, 35.8f, 0.5f, 5, -1.0f);
     assert(fabsf(preheat_5pt - 1.46f) < 0.02f);
 
     float hot_5pt = vt_wasm_eval_filter_mult(&hs, 39.1f, 0.5f, 5, -1.0f);
@@ -70,12 +70,20 @@ int main(void) {
     float fast_10pt = vt_wasm_eval_filter_mult(&hs, 32.0f, 2.5f, 10, -1.0f);
     assert(fabsf(fast_10pt - 0.74f) < 0.02f);
 
-    assert(vt_wasm_eval_should_discharge(&hs, 0.50f, 38.6f, 0, -1) == 1); /* early flush at >=38.5C */
-    assert(vt_wasm_eval_should_discharge(&hs, 0.75f, 37.5f, 0, -1) == 1); /* pre-heat flush */
-    assert(vt_wasm_eval_should_discharge(&hs, 0.20f, 32.0f, 0, -1) == 0);
-    assert(vt_wasm_eval_should_discharge(&hs, 0.00f, 30.0f, 1, -1) == 1);
+    assert(vt_wasm_eval_should_discharge(&hs, 0.00f, 36.2f, 0, 5, -1) == 1); /* proactive replacement latch */
+    assert(vt_wasm_eval_should_discharge(&hs, 0.75f, 35.8f, 0, 5, -1) == 1); /* pre-heat flush */
+    assert(vt_wasm_eval_should_discharge(&hs, 0.20f, 32.0f, 0, 5, -1) == 0);
+    assert(vt_wasm_eval_should_discharge(&hs, 0.00f, 30.0f, 1, 5, -1) == 1);
 
-    printf("  [wasm] DSL v2.1.1 verified: ver=%d len=%zu B preheat_5pt=%.2f hot_5pt=%.2f fast_10pt=%.2f\n",
+    assert(vt_wasm_eval_should_discharge(&hs, 0.0f, 36.19f, 0, 5, -1) == 0);
+    assert(vt_wasm_eval_should_discharge(&hs, 0.0f, 36.4f, 0, 10, -1) == 0);
+    assert(vt_wasm_eval_should_discharge(&hs, 0.0f, 38.5f, 0, 10, -1) == 1);
+    assert(fabsf(vt_wasm_eval_filter_mult(&hs, 35.79f, 0.5f, 5, -1.0f) - 1.22f) < 0.02f);
+    assert(fabsf(vt_wasm_eval_filter_mult(&hs, 36.4f, 0.5f, 10, -1.0f) - 0.88f) < 0.02f);
+    assert(fabsf(vt_wasm_eval_filter_mult(&hs, 37.0f, 0.5f, 10, -1.0f) - 1.00f) < 0.02f);
+    assert(fabsf(vt_wasm_eval_filter_mult(&hs, 38.5f, 0.5f, 10, -1.0f) - 1.18f) < 0.02f);
+
+    printf("  [wasm] DSL v2.2.0 verified: ver=%d len=%zu B preheat_5pt=%.2f hot_5pt=%.2f fast_10pt=%.2f\n",
            ret.v.i, wlen, preheat_5pt, hot_5pt, fast_10pt);
 
     /* 3. Performance benchmark (100,000 invocations) */
@@ -109,7 +117,7 @@ int main(void) {
     /* Flip 1 bit in SLH-DSA signature */
     vnm1_buf[vlen - 10u] ^= 0x01u;
     assert(vt_wasm_hotswap_vnm1(&hs, vnm1_buf, vlen, &pk) == VT_WASM_ERR_PQ_SIG);
-    assert(vt_wasm_get_active_version(&hs) == 211); /* active slot preserved */
+    assert(vt_wasm_get_active_version(&hs) == 220); /* active slot preserved */
     printf("  [BS-8a] VNM1 SLH-DSA-SHAKE-128f valid swap OK & 1-bit tamper rejected fail-closed\n");
 
     /* 5. BS-8b: Infinite-loop malicious Wasm stopped by Instruction Fuel Guard */
@@ -134,12 +142,12 @@ int main(void) {
         float m = vt_wasm_eval_filter_mult(&hs, 39.1f, 0.8f, 5, -99.0f);
         assert(m >= 0.65f && m <= 2.25f);
     }
-    sctx.stop = 1;
+    __atomic_store_n(&sctx.stop, 1, __ATOMIC_RELEASE);
     pthread_join(th, NULL);
     assert(sctx.swaps_done > 0u);
     printf("  [BS-9] Atomic Hot-Swap mid-storm OK (50000 reads, %llu swaps, 0 drops/corrupt)\n",
            (unsigned long long)sctx.swaps_done);
 
-    printf("[PASS] All WebAssembly 1.0 0-libc VM v2.1.1, BS-8 & BS-9 tests passed!\n");
+    printf("[PASS] All WebAssembly 1.0 0-libc VM v2.2.0, BS-8 & BS-9 tests passed!\n");
     return 0;
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Homomorphic ViNext (.vn) -> WebAssembly 1.0 (0-libc, 0-import, < 2 KB) Compiler
-for ViNext Tactile v2.1.0.
+for ViNext Tactile v2.2.0.
 
 Parses Vietnamese ViNext DSL files (vinext_dsl/*.vn), validates @require/@ensure
 contract headers, emits a strictly self-contained WebAssembly 1.0 binary module
@@ -485,7 +485,7 @@ def main() -> int:
     ap.add_argument("--out-pub", default="", help="Optional output path for SLH-DSA public key hex")
     ap.add_argument("--pq-tool", default="native/bin/pq_sign_tool")
     ap.add_argument("--seed-hex", default="")
-    ap.add_argument("--rules-version", type=int, default=210)
+    ap.add_argument("--rules-version", type=int, default=220)
     args = ap.parse_args()
 
     if args.emit_infinite_loop:
@@ -508,6 +508,9 @@ def main() -> int:
         fns = Parser(toks).parse_program()
         all_fns.extend(fns)
 
+    version_fn = next((fn for fn in all_fns if fn.name == "phien_ban"), None)
+    if version_fn is None or version_fn.body != [("ret", ("i32", args.rules_version))]:
+        raise ValueError("phien_ban() must match --rules-version")
     wasm_bytes = compile_functions_to_wasm(all_fns)
     if len(wasm_bytes) >= 2048:
         raise RuntimeError(f"Generated wasm exceeds 2 KB budget: {len(wasm_bytes)} B")
