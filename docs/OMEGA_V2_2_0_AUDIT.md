@@ -1,6 +1,6 @@
 # Kiểm toán nâng cấp ViNext Tactile v2.2.0
 
-> **Trạng thái hiện tại: ĐANG SỬA HAI BLOCKER TIER2.** Người dùng cấp phép thêm một ngân sách riêng tối đa2 run ngày2026-12-28, trên cùng nhánh; ngân sách trước đã dùng hết và kết quả giữ bên dưới. Đã dùng1/2 run của ngân sách mới; lượt chẩn đoán đã hoàn tất, bản sửa test đang chờ lượt2 xác nhận. Không merge main, không publish APK.
+> **Bàn giao sau đủ2/2 run của đợt sửa Tier2: CHƯA ĐỦ ĐIỀU KIỆN MERGE.** Release audit đã PASS trên APK thật, Tier1 và cả hai KVM PASS. CI cuối run52315570547 tại `3b8b3ef` vẫn có99/103 Robolectric PASS, 4 FAIL, 0 skipped: đã qua điểm NPE nhưng chưa attach overlay trong môi trường LEGACY. Bản sửa visibility property sau run này đã bổ sung, chỉ qua kiểm tra local/static, **chưa có Android/CI xác nhận**. Không dispatch lượt3, không merge main, không phát hành APK.
 
 ## Đợt sửa Tier2 được cấp phép tiếp (2026-12-28)
 
@@ -38,7 +38,43 @@
 
 Chỉ đổi ca Robolectric lỗi: mỗi lần tạo/chuyển trạng thái dịch vụ sẽ tick **48ms (3×16ms)** có giới hạn và yêu cầu số poll production tăng trước khi đọc state; không gọi thẳng runnable, không tự gán state, không catch/skip lỗi. Giữ toàn bộ ca9×4 và assertions Eco/poll10s/saved preference/VSync; bổ sung khôi phục phải thật sự attach và khi Eco trở lại phải detach WindowManager. Không đổi code production, ngưỡng nhiệt, scheduler hay logic overlay để làm xanh test.
 
-Portable `make validate && make test` sau bản sửa PASS; 41 Kotlin parse PASS, YAML/main-only release/dependencies/103 và36 gates/shell/Python/diff checks PASS. Không có Android local nên chưa coi test sửa đã PASS trước lượt2. Lượt2 là lượt cuối của ngân sách mới, chưa có kết quả lúc ghi phần này.
+Portable `make validate && make test` sau bản sửa PASS; 41 Kotlin parse PASS, YAML/main-only release/dependencies/103 và36 gates/shell/Python/diff checks PASS. Không có Android local nên chưa coi test sửa đã PASS trước lượt2. Đó là kiểm tra trước lượt2; kết quả thực tế được ghi ngay dưới, không dùng portable PASS thay thế Android PASS.
+
+### Lượt2/2 của đợt sửa Tier2 — `3b8b3efe5df6d7f83e6eb60a21bf0b22251f97b1`
+
+[Run52315570547](https://github.com/BachDaThan/vinext-tactile/actions/runs/52315570547), đã hoàn tất, **overall FAILURE**. Đây là lượt cuối được cấp phép trong đợt này, không rerun job hay tạo workflow khác để vượt ngân sách.
+
+| Gate thực thi | Kết quả xác nhận trên commit `3b8b3ef` |
+|---|---|
+| Tier1 C11/Clang/DSL/Wasm/BS-1..11 | **PASS** (20s); engine2536 B; 101,6 ns/event, VM212,9 ns/call; BS-11 cả hai mode 0/70 real_block; Node3962; Python report8 và APK-parser11 regressions PASS |
+| PKCS12 JDK17 | **PASS**, kiểm password/alias với khóa CI tạm, không xác minh secret production |
+| Robolectric API26/30/31/35 | **103 execution, 99 PASS / 4 FAIL / 0 skipped**, complete, riêng V220 đủ36 (32 PASS / 4 FAIL). Bốn ca restore đã qua init/poll/Eco state và không còn NPE tại dòng cũ, nhưng FAIL ở assertion attach WindowManager, không tính PASS |
+| Release variants + APK audit | **PASS** trên cả hai APK; versionCode6/versionName2.2.0; Core **2.070.152 B**, GuardPlugin **23.537 B**; cùng chứng thư; 4ABI Core; tài sản v220 byte-identical; zipalign16KB; Plugin <300KB/no native/no INTERNET/window-content=false |
+| KVM API31 full job | **PASS** (4m32s):5/5 suite +1/1 replay39,2°C, 0 failure/skip; host OS-input, AFK/pickup, cùng PID và foreground service PASS |
+| KVM API35 full job | **PASS** (4m25s):5/5 suite +1/1 replay39,2°C, 0 failure/skip; host scenarios tương tự PASS |
+| Production publish | **SKIPPED đúng main-only guard**, không merge, không ký bằng khóa production, không publish. Đây không phải skipped test hay bằng chứng production signing PASS |
+
+Bằng chứng: [Tier2 annotations/job161796871232](https://github.com/BachDaThan/vinext-tactile/actions/runs/52315570547/job/161796871232), [artifact Tier2](https://github.com/BachDaThan/vinext-tactile/actions/runs/52315570547/artifacts/18056599712), [KVM31](https://github.com/BachDaThan/vinext-tactile/actions/runs/52315570547/artifacts/18059346275), [KVM35](https://github.com/BachDaThan/vinext-tactile/actions/runs/52315570547/artifacts/18059171451). Logs/artifacts không download được trong sandbox, nhưng kết quả cụ thể ở trên đã đọc được qua API annotations và trạng thái các step; không suy diễn từ YAML.
+
+### Phát hiện sau lượt2 và quyết định trước sửa visibility
+
+Lượt2 còn4 lỗi ở assertion `Restored production view must attach to WindowManager` (`V220ThermalProtectionRobolectricTest.kt:286`); điểm NPE cũ đã qua nhưng **toàn ca chưa PASS**. Đối chiếu Robolectric4.14.1 `ShadowWindowManagerGlobal.WindowSessionDelegate.getAddFlags()`: LEGACY không bật `ADD_FLAG_APP_VISIBLE` trừ khi `robolectric.areWindowsMarkedVisible=true`; nguồn framework ghi mặc định cũ này là bug. `ShadowWindowManagerGlobalTest.setup()` upstream cũng bật property đó.
+
+| Phương án tiếp theo | Ascetics | Expansionists | Wardens | Synthesists / quyết định |
+|---|---|---|---|---|
+| Bỏ assertion attach/VSync hoặc gọi `onAttachedToWindow` thủ công | Ít việc | Không chứng minh runtime Eco | Che lỗi môi trường, không còn kiểm window lifecycle thật | **Loại** |
+| Bật lại tự chạy Choreographer hoặc drain vô hạn | Có thể treo vì callback tự post | Không cần thiết | Lặp lại timeout đã gặp | **Loại** |
+| Bật visibility opt-in có sẵn của framework, khôi phục property sau mỗi test | Chỉ môi trường JVM, không chi phí APK | Không sửa logic nhiệt/pin production | Giữ mọi assertion/poll/frame có giới hạn | **Chọn**, nhưng không coi source evidence là test PASS |
+
+Đã thêm property scoped bằng `@Before`/`@After`, lưu/khôi phục giá trị trước đó để không rò sang suite khác. Không đổi production service/View/Gradle version, không gọi attach thủ công và không bớt assertions. Tham chiếu nguồn framework:
+
+- [ShadowWindowManagerGlobal4.14.1](https://github.com/robolectric/robolectric/blob/robolectric-4.14.1/shadows/framework/src/main/java/org/robolectric/shadows/ShadowWindowManagerGlobal.java): `getAddFlags()` thiếu `ADD_FLAG_APP_VISIBLE` ở LEGACY nếu không opt-in.
+- [ShadowWindowManagerGlobalTest4.14.1](https://github.com/robolectric/robolectric/blob/robolectric-4.14.1/robolectric/src/test/java/org/robolectric/shadows/ShadowWindowManagerGlobalTest.java): upstream bật `robolectric.areWindowsMarkedVisible=true` trong setup.
+- [AAPT2 ResourceValues Android16](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-16.0.0_r1/tools/aapt2/ResourceValues.cpp): decimal/hex/boolean được in theo kiểu dữ liệu, giải thích lỗi regex cũ; dump APK thực tế ở cả hai run mới đã xác nhận.
+
+Local sau property fix: `make validate && make test` PASS (`build/reports/authorized-ci-blockers/local-after-visibility-fix.log`), report-gate8 và release-parser11 PASS; 41 Kotlin parse, YAML/release guard/103+36 counts, shell/Python syntax, diff-check PASS. **Không có JDK/Gradle/SDK/adb local nên không có Android local result**; đây không phải bằng chứng103/103. Bản sửa scoped visibility chưa được Android/CI xác nhận, không thể ghi blocker test đã đóng.
+
+**Quyết định bàn giao:** đã hết2/2 run, không dispatch/rerun tiếp. Cần xác minh bản sửa visibility bằng Gradle/Robolectric thực tế và một lượt CI được cấp phép mới để đạt103/103 cùng các gate còn lại. Chưa đề nghị Merge, chưa publish; không dùng kết quả Tier1/KVM/release audit để che4 lỗi unit tests.
 
 ## Kiểm chứng CI bổ sung của ngân sách trước (2026-12-28)
 
@@ -79,14 +115,14 @@ Ngân sách mới: tối đa **2 run CI bổ sung**, chỉ trên `arena/bda1193c
 
 Tổng instrumentation đã xác nhận ở run này: **12 execution PASS** (5+1 trên API31 và5+1 trên API35), cộng hai host OS-input/foreground scenarios PASS. Các xác nhận sensor36,4/39,2°C có `OK` của emulator và nhiệt pin được inject riêng; không phải đo nhiệt độ thật hay đo hiệu quả làm nguội M51.
 
-#### Hai blocker vẫn còn — không được hạ gate hoặc bỏ test
+#### Hai blocker ở lần bàn giao trước — lưu làm lịch sử
 
 1. **Robolectric Auto-Eco overlay restore**: `V220ThermalProtectionRobolectricTest.foregroundServiceActuallyRemovesEcoOverlayAndRestoresUserPreference` bị `java.lang.NullPointerException` trên cả API26/30/31/35. Những test ADPF, thermal boundaries, Arrhenius/notifier và 0-draw riêng lẻ đã hoàn tất; chưa thể suy ra restore/lifecycle đã đúng từ các test khác. Annotations hiện có tên ca và kiểu lỗi, chưa xác định được stack frame gốc, nên không gán nguyên nhân giả định.
 2. **Release metadata gate**: `scripts/verify_release_apks.py:34` báo `ValueError: Core: wrong versionCode/versionName`. Cần đối chiếu output thật của aapt2 với manifest APK để phân biệt lỗi artifact với lỗi trích xuất/định dạng. Giá trị6/2.2.0 trong source không thay thế phép kiểm APK. Gate dừng trước các kiểm chứng release tiếp theo, nên chưa xác nhận trọn vẹn size Plugin/chứng thư/parity/alignment trên APK release.
 
 Bằng chứng chi tiết nằm trong artifact [tier2-robolectric-results](https://github.com/BachDaThan/vinext-tactile/actions/runs/52310065884/artifacts/18055518339): XML/HTML JUnit đầy đủ, `tier2.json`, `tier2.log`, `release-audit.log`. Artifact KVM [API31](https://github.com/BachDaThan/vinext-tactile/actions/runs/52310065884/artifacts/18055699664) / [API35](https://github.com/BachDaThan/vinext-tactile/actions/runs/52310065884/artifacts/18055523255) chứa `tier3.json`, replay39°C và host/PID logs. Metadata API xác nhận cả ba artifact chưa expired lúc bàn giao.
 
-**Quyết định:** chưa khuyến nghị Merge. Đã dùng đủ2/2 run mới được cấp phép; cần sửa/kiểm chứng hai blocker còn lại trong một lượt được cho phép tiếp theo hoặc trên toolchain Android cục bộ. Không báo `hard_failures==0` cho toàn bộ nâng cấp; số0 chỉ đúng cho các suite đã PASS như Tier1/KVM. Không đánh đồng release job SKIPPED với audit PASS.
+**Quyết định ở lần bàn giao trước:** chưa khuyến nghị Merge. Đã dùng đủ2/2 run của ngân sách trước; cần sửa/kiểm chứng hai blocker còn lại trong một lượt được cho phép tiếp theo hoặc trên toolchain Android cục bộ. Không báo `hard_failures==0` cho toàn bộ nâng cấp; số0 chỉ đúng cho các suite đã PASS như Tier1/KVM. Không đánh đồng release job SKIPPED với audit PASS.
 
 
 ## Quyết định trước khi triển khai (2026-12-28)
@@ -188,7 +224,7 @@ GCC 12.2.0, Node 22.22.3, Python 3.11.2. Số ns/µs không phải p99, không p
 
 ### Điều kiện nghiệm thu còn thiếu ở trạng thái cuối
 
-Đối chiếu mục kiểm chứng bổ sung ở đầu báo cáo: NDK/debug và cả hai KVM đã PASS. Còn4 case Robolectric Auto-Eco restore phải đạt và release APK metadata/audit phải đạt. Chỉ sau khi có run xác nhận đầy đủ mới đủ điều kiện merge main để job ký/phát hành production chạy. Không có kiểm thử điện thoại M51 vật lý; secret ký production và hành vi Play Protect/OEM chưa được xác nhận bằng các run này.
+Release audit/version metadata đã PASS ở cả hai run mới; không còn blocker này trên APK thật. Còn xác nhận bản sửa Robolectric LEGACY visibility property: CI cuối vẫn99/103, không phải103/103. Sau CI cuối, nhánh có thêm thay đổi test setup chứ không chỉ tài liệu; chưa có bằng chứng Android cho thay đổi đó. Chỉ sau khi lượt kiểm chứng được cấp phép tiếp theo đạt toàn bộ gate mới đủ điều kiện đề nghị merge main. Không có kiểm thử điện thoại M51 vật lý hoặc xác nhận secret ký production.
 
 ## Danh sách tệp thay đổi / thêm
 
@@ -253,6 +289,7 @@ GCC 12.2.0, Node 22.22.3, Python 3.11.2. Số ns/µs không phải p99, không p
 - `A` `scripts/run_kvm_tests.sh`
 - `A` `scripts/setup_android_ci.sh`
 - `A` `scripts/test_keystore.sh`
+- `A` `scripts/test_release_apks.py`
 - `A` `scripts/test_rules.mjs`
 - `A` `scripts/test_test_results.py`
 - `M` `scripts/uinput_touch_injector.sh`

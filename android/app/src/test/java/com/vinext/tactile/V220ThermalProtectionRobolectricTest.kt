@@ -31,6 +31,7 @@ import com.vinext.tactile.core.ZeroShizukuFlushCoordinator
 import com.vinext.tactile.service.TactileOverlayService
 import com.vinext.tactile.ui.TouchRippleOverlayView
 import org.junit.Assert.*
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -74,9 +75,15 @@ class V220ThermalPowerShadow : ShadowPowerManager() {
 @GraphicsMode(GraphicsMode.Mode.LEGACY)
 class V220ThermalProtectionRobolectricTest {
     private lateinit var app: Application
+    private var previousWindowVisibility: String? = null
 
     @Before
     fun setUp() {
+        // Robolectric 4.14.1's LEGACY WindowSession omits ADD_FLAG_APP_VISIBLE
+        // by default. Opt in exactly as its upstream WindowManagerGlobal tests
+        // do, so real addView/traversal can attach the production overlay. This
+        // is framework setup, not a forced onAttachedToWindow callback.
+        previousWindowVisibility = System.setProperty("robolectric.areWindowsMarkedVisible", "true")
         // PAUSED Looper alone is insufficient: Robolectric otherwise advances
         // the clock on every posted vsync. A real self-reposting FrameCallback
         // would then prevent idle() from ever returning. Advance frames only
@@ -90,6 +97,13 @@ class V220ThermalProtectionRobolectricTest {
         V220ThermalPowerShadow.sample = Float.NaN
         V220ThermalPowerShadow.throwOnRead = false
         ZeroShizukuFlushCoordinator.resetAutoCooldownForTest()
+    }
+
+    @After
+    fun restoreWindowVisibility() {
+        val previous = previousWindowVisibility
+        if (previous == null) System.clearProperty("robolectric.areWindowsMarkedVisible")
+        else System.setProperty("robolectric.areWindowsMarkedVisible", previous)
     }
 
     @Test
