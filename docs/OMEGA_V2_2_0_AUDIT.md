@@ -1,6 +1,30 @@
 # Kiểm toán nâng cấp ViNext Tactile v2.2.0
 
-> **Trạng thái bàn giao: CHƯA ĐỦ ĐIỀU KIỆN PHÁT HÀNH.** Phần portable đã PASS ba vòng; cả ba run CI đều có Tier 1 PASS nhưng chưa có bộ Android/Robolectric/KVM PASS. Run cuối thất bại ở build x86 atomic alignment; bản sửa alignment sau run đó đã qua native/C++/cross-compile cục bộ, **chưa được xác nhận lại bằng NDK/Gradle/KVM**. Dừng ở ba run CI theo giới hạn yêu cầu, không phát hành APK và không merge main.
+> **Trạng thái hiện tại: CHƯA ĐỦ ĐIỀU KIỆN PHÁT HÀNH.** Người dùng cấp phép thêm tối đa2 run CI. Bổ sung1 đã xác nhận NDK/debug build và 5/5 instrumentation API35, nhưng Robolectric timeout, API31 chưa đủ sự kiện và bước replay chưa đạt. Bản sửa hạ tầng kiểm thử bên dưới đang chờ bổ sung2; chưa có toàn bộ gate PASS, không merge/publish. Các kết quả ba run cũ giữ riêng làm lịch sử.
+
+## Kiểm chứng CI bổ sung được người dùng cấp phép (2026-12-28)
+
+Ngân sách mới: tối đa **2 run CI bổ sung**, chỉ trên `arena/bda1193c-vinext-tactile`; không merge/publish. Các run cũ bên dưới giữ làm lịch sử, không dùng làm bằng chứng cho code mới.
+
+### Bổ sung 1/2 — đúng commit `5bb7763`
+
+[Actions 52306316143](https://github.com/BachDaThan/vinext-tactile/actions/runs/52306316143), kết quả cuối **FAILURE**:
+
+- Tier 1 PASS (13s), BS-11 0/70 mỗi mode, Node3962; engine2536 B; trung bình81,7 ns/event và VM134,5 ns/call trên runner CI này.
+- NDK build/debug đủ ABI, Core/Plugin và APK instrumentation **BUILD SUCCESSFUL**, bản vá atomic alignment không còn chặn build x86. PKCS12/JDK17 regression PASS.
+- Robolectric task chạy đến timeout12 phút, không có XML JUnit hoàn tất; gate đúng đắn báo `tests=0, incomplete=true`, không tính PASS.
+- KVM API35: XML xác nhận **5/5 instrumentation PASS**, 0 failure/error/skip. Tuy nhiên script sau suite lỗi, toàn job vẫn FAIL. AGP8.9.1 mặc định gỡ target/test APK sau suite (option `android.injected.androidTest.leaveApksInstalledAfterRun=false`), không thể dựa vào APK đó cho `am instrument` replay.
+- KVM API31: build thành công, suite FAIL ở assertion `Window events must actually reach JNI`; không giảm yêu cầu22 sự kiện và không bù bằng lời gọi JNI giả.
+- Release audit chưa chạy ở run này; job publish cố ý SKIPPED trên nhánh không phải main, không phải PASS production signing.
+
+### Sửa trước bổ sung 2/2
+
+- Điều khiển đồng hồ Robolectric: ngoài Looper PAUSED còn phải `ShadowChoreographer.setPaused(true)` và tick frame16ms tường minh. Mặc định Robolectric tự tăng giờ khi nhận callback; View production tự post VSync liên tục có thể làm `idle()` không kết thúc. Giữ nguyên VSync production; kiểm thêm khôi phục VSync rồi bật Eco lại phải hủy callback/view.
+- Sự kiện qua OS: đợi cửa sổ có focus, đặt `SOURCE_TOUCHSCREEN` rõ ràng, đợi touch listener thực nhận từng sample trước sample kế tiếp để tránh định tuyến SOURCE_UNKNOWN/batching khác nhau giữa API. Vẫn đòi đủ22 sự kiện tới JNI, chặn nhầm0, watchdog0; không chèn touch trực tiếp vào engine để làm xanh test.
+- Bật option giữ APK của UTP cho suite, xác nhận PackageManager vẫn thấy cả ba package trước replay39,2°C; không bỏ test hay thay quyền IPC. Lưu log toàn scenario, replay và PID/FGS, thêm ERR trap với dòng/lệnh lỗi.
+- Release-variant audit với khóa CI tạm được chạy độc lập ngay cả khi unit test lỗi; một test lỗi vẫn khiến Tier2 FAIL và main-only release bị chặn. Không dùng khóa tạm để phát hành.
+
+Bổ sung2 chưa có kết quả lúc ghi phần này; chỉ được đổi trạng thái nghiệm thu sau khi các gate thực sự hoàn tất.
 
 ## Quyết định trước khi triển khai (2026-12-28)
 

@@ -41,6 +41,7 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.ShadowChoreographer
 import org.robolectric.shadows.ShadowPowerManager
 import org.robolectric.shadows.ShadowSettings
 import org.robolectric.util.ReflectionHelpers
@@ -75,6 +76,12 @@ class V220ThermalProtectionRobolectricTest {
 
     @Before
     fun setUp() {
+        // PAUSED Looper alone is insufficient: Robolectric otherwise advances
+        // the clock on every posted vsync. A real self-reposting FrameCallback
+        // would then prevent idle() from ever returning. Advance frames only
+        // through explicit idleFor calls; production VSync stays unchanged.
+        ShadowChoreographer.setPaused(true)
+        ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
         app = ApplicationProvider.getApplicationContext()
         app.getSharedPreferences(TactileConfig.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
         V220ThermalPowerShadow.calls = 0
@@ -262,6 +269,15 @@ class V220ThermalProtectionRobolectricTest {
             val restored = ReflectionHelpers.getField<TouchRippleOverlayView>(service, "rippleOverlay")
             assertNotNull(restored)
             assertTrue(restored.renderingEnabled)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(48))
+            assertTrue("Restored production view must restart VSync", restored.isVsyncRunning)
+            battery(330, -700_000)
+            service.onStartCommand(Intent(app, TactileOverlayService::class.java).setAction(TactileOverlayService.ACTION_SYNC), 0, 3)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(TactileOverlayService.status.protection!!.autoEco)
+            assertNull(ReflectionHelpers.getField<TouchRippleOverlayView?>(service, "rippleOverlay"))
+            assertFalse("Removing Eco view must cancel its live frame callback", restored.isVsyncRunning)
+            assertTrue(cfg.rippleEnabled)
         } finally { controller.destroy() }
         assertFalse(TactileOverlayService.status.running)
     }

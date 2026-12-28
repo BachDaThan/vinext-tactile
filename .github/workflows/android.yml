@@ -70,6 +70,9 @@ jobs:
             --require-class-count com.vinext.tactile.V220ThermalProtectionRobolectricTest=36 \
             --out build/reports/tier2.json
       - name: Build and audit both release variants with disposable CI-only identity (NO publish)
+        # Independent audit still runs after a unit-test failure. The failed
+        # test job remains failed and can NEVER unblock the main-only release.
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           set -euo pipefail
@@ -134,7 +137,7 @@ jobs:
           script: bash scripts/run_kvm_tests.sh
       - name: Annotate KVM build/test failures
         if: failure()
-        run: python3 scripts/annotate_ci_failure.py build/reports/kvm-build.log build/reports/kvm-gradle.log
+        run: python3 scripts/annotate_ci_failure.py build/reports/kvm-build.log build/reports/kvm-gradle.log build/reports/kvm-scenario.log build/reports/kvm-39c.log build/reports/kvm-host.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

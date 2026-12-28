@@ -5,6 +5,7 @@ import android.app.UiAutomation
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
+import android.view.InputDevice
 import android.view.MotionEvent
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -25,6 +26,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Tier 3 Instrumented Test executed on a real Android KVM emulator in GitHub Actions.
@@ -229,10 +231,20 @@ class TactileInstrumentedTest {
             // Use the production MotionEvent adapter as the actual Activity window's
             // touch listener. UiAutomation injects through Android InputDispatcher
             // without disabling the real GuardPlugin accessibility service.
+            val received = AtomicInteger()
             scenario.onActivity { activity ->
                 val ripple = TouchRippleOverlayView(activity)
-                ripple.setOnTouchListener { _, event -> ripple.recordMotionEvent(event); true }
+                ripple.setOnTouchListener { _, event ->
+                    ripple.recordMotionEvent(event)
+                    received.incrementAndGet()
+                    true
+                }
                 activity.setContentView(ripple)
+            }
+            await("Touch window must own focus before OS injection") {
+                var focused = false
+                scenario.onActivity { focused = it.hasWindowFocus() }
+                focused
             }
             instrumentation.waitForIdleSync()
             val before = NativeTactileEngine.getTelemetrySnapshot()
@@ -240,13 +252,22 @@ class TactileInstrumentedTest {
             for (i in 0 until 22) {
                 val action = when (i) { 0 -> MotionEvent.ACTION_DOWN; 21 -> MotionEvent.ACTION_UP; else -> MotionEvent.ACTION_MOVE }
                 val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, 250f + i * 8f, 800f, 0)
+                // Unlike sendPointerSync, UiAutomation does not supply a default
+                // SOURCE_TOUCHSCREEN. Do not rely on API-specific routing of
+                // SOURCE_UNKNOWN, or on a fixed sleep to defeat move batching.
+                event.source = InputDevice.SOURCE_TOUCHSCREEN
                 assertTrue("OS rejected MotionEvent injection", automation.injectInputEvent(event, true))
                 event.recycle()
+                await("Window did not receive OS sample ${i + 1}; received=${received.get()}", timeoutMs = 2_000L) {
+                    received.get() >= i + 1
+                }
                 SystemClock.sleep(25L)
             }
             instrumentation.waitForIdleSync()
             snap = NativeTactileEngine.getTelemetrySnapshot()
-            assertTrue("Window events must actually reach JNI", snap.totalEvents - before.totalEvents >= 22L)
+            assertTrue("All 22 OS events must reach the actual View", received.get() >= 22)
+            assertTrue("Window events must actually reach JNI; received=${snap.totalEvents - before.totalEvents}",
+                snap.totalEvents - before.totalEvents >= 22L)
             assertEquals("No genuine gesture should be rejected", 0L,
                 (snap.droppedDuplicates + snap.droppedGhosts + snap.droppedPalms + snap.droppedMirrors) -
                     (before.droppedDuplicates + before.droppedGhosts + before.droppedPalms + before.droppedMirrors))

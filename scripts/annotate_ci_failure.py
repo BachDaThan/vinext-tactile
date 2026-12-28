@@ -30,6 +30,11 @@ def main():
                 print(f"::{kind}::{escape(line[:2000])}")
                 emitted += 1
         if not args.metrics and lines:
+            # A timed-out Test task may not have written XML. Surface the last
+            # started/completed methods instead of only the Gradle stack footer.
+            progress = [line for line in lines if re.search(r" > .* (STARTED|PASSED|FAILED)$", line)]
+            if progress:
+                print("::notice::" + escape("Last test events (not a pass):\n" + "\n".join(progress[-8:])))
             tail = "\n".join(lines[-15:])[-6000:]
             print(f"::notice::{escape(f'Diagnostic tail ({path.name}; not a pass):' + chr(10) + tail)}")
 

@@ -11,7 +11,7 @@ adb shell dumpsys battery unplug
 adb shell dumpsys battery set temp 364
 adb emu sensor set acceleration 0:0:9.8
 BEFORE="$(adb shell pidof com.vinext.tactile | tr -d '\r')"
-test -n "$BEFORE"
+if [ -z "$BEFORE" ]; then echo "::error::Core process missing after MainActivity launch"; exit 1; fi
 adb shell 'i=0; while [ "$i" -lt 20 ]; do input tap $((350 + i * 4)) 800; i=$((i+1)); done'
 adb shell input swipe 250 1200 550 1200 500
 adb shell input keyevent KEYCODE_HOME
@@ -19,11 +19,17 @@ sleep 6
 AFTER="$(adb shell pidof com.vinext.tactile | tr -d '\r')"
 test "$AFTER" = "$BEFORE" || { echo "::error::Process died/restarted during background scenario"; exit 1; }
 SERVICES="$(adb shell dumpsys activity services com.vinext.tactile)"
-grep -q 'TactileOverlayService' <<< "$SERVICES"
-grep -q 'isForeground=true' <<< "$SERVICES"
+if ! grep -q 'TactileOverlayService' <<< "$SERVICES" || ! grep -q 'isForeground=true' <<< "$SERVICES"; then
+  printf '%s\n' "$SERVICES" >&2
+  echo "::error::TactileOverlayService is not foreground after real OS input + HOME" >&2
+  exit 1
+fi
 adb emu sensor set acceleration 4.2:3.8:6.5
 sleep 2
-test "$(adb shell pidof com.vinext.tactile | tr -d '\r')" = "$BEFORE"
+if [ "$(adb shell pidof com.vinext.tactile | tr -d '\r')" != "$BEFORE" ]; then
+  echo "::error::Core PID changed after real pickup sensor injection" >&2
+  exit 1
+fi
 # Individual volume injections test non-crash only; the exact simultaneous
 # 1.5s rescue chord is asserted through JNI in the instrumentation suite.
 adb shell input keyevent KEYCODE_VOLUME_UP
