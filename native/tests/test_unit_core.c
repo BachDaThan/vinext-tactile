@@ -358,7 +358,40 @@ static void test_v220_profile_adpf_and_arrhenius(void) {
     printf("  [unit-v220] 35.8/36.2/<35.0C, OEM unchanged, ADPF .75/NaN/expiry, Q10 1/2/4, cooldown edges OK\n");
 }
 
+/* total_events counts awake engine work, not every FFI entry. Reproduce a
+ * 19/22 count without losing any call; safe-zone bypasses still count. */
+static void test_touch_counter_after_screen_transition(void) {
+    vt_config_t cfg;
+    vt_config_init_default(&cfg, VT_PROFILE_REPLACEMENT_5PT);
+    cfg.features = 0u;
+    vt_engine_t eng;
+    vt_engine_init(&eng, &cfg);
+    vt_engine_set_screen_on(&eng, false);
+    vt_touch_event_t ev = {1000000ULL, 0, VT_ACTION_DOWN, 540.0f, 1200.0f, 0.5f, 20.0f};
+    vt_touch_output_t out;
+    for (uint32_t i = 0u; i < 22u; ++i) {
+        if (i == 3u) vt_engine_set_screen_on(&eng, true);
+        ev.timestamp_us += 20000ULL;
+        ev.action = (i == 0u) ? VT_ACTION_DOWN : ((i == 21u) ? VT_ACTION_UP : VT_ACTION_MOVE);
+        vt_engine_process_touch(&eng, &ev, &out);
+        if (i < 3u) {
+            assert(out.decision == VT_DECISION_BYPASS_DISABLED);
+            assert((out.flags & VT_OUT_FLAG_ZERO_DRAIN) != 0u);
+            assert(eng.tel.total_events == 0ULL);
+        } else {
+            assert(eng.tel.total_events == (uint64_t)(i - 2u));
+        }
+    }
+    assert(eng.tel.total_events == 19ULL);
+    ev.y = 1.0f;
+    vt_engine_process_touch(&eng, &ev, &out);
+    assert(out.decision == VT_DECISION_BYPASS_SAFE_ZONE);
+    assert(eng.tel.total_events == 20ULL);
+    printf("  [unit-touch-count] 22 real engine calls: 3 Zero-Drain + 19 counted; safe-zone counts too OK\n");
+}
+
 int main(void) {
+    test_touch_counter_after_screen_transition();
     test_state_budget();
     test_one_euro_deadband_and_prediction();
     test_lif_duplicate_and_up_safety();

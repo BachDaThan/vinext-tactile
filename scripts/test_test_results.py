@@ -113,6 +113,36 @@ class ReportGateTests(unittest.TestCase):
         self.assertTrue(all(line.startswith('::notice::[v220-focus] ') for line in lines))
         self.assertTrue(all(len(line) <= len('::notice::') + 2000 for line in lines))
 
+    def test_all_22_touch_identities_survive_the_independent_trace_budget(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / 'kvm-focus.log'
+            log.write_text(''.join(f'[v220-focus] state={i}\n' for i in range(25)) +
+                           '[v220-touch] phase=geometry\n[v220-touch] phase=native-ready\n' +
+                           ''.join(f'[v220-touch] seq={i} delta=1\n' for i in range(1, 23)))
+            process = subprocess.run(
+                [sys.executable, str(Path(__file__).with_name('annotate_ci_failure.py')),
+                 '--metrics', str(log)], capture_output=True, text=True, check=True)
+        lines = process.stdout.splitlines()
+        self.assertEqual(len(lines), 20 + 2 + 22)
+        for seq in range(1, 23):
+            self.assertIn(f'::notice::[v220-touch] seq={seq} delta=1', lines)
+        result = summarize(self.report('<testcase><failure/></testcase>'
+                                      '<system-out>[v220-touch] seq=22 delta=1 hard_failures=0</system-out>'))
+        self.assertFalse(result['success'])
+        self.assertEqual(result['hard_failures'], 1)
+
+    def test_touch_trace_flood_is_bounded_and_escaped(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / 'kvm-focus.log'
+            log.write_text(''.join(f'[v220-touch] seq={i} 100% ' + 'x' * 3000 + '\n' for i in range(100)))
+            process = subprocess.run(
+                [sys.executable, str(Path(__file__).with_name('annotate_ci_failure.py')),
+                 '--metrics', str(log)], capture_output=True, text=True, check=True)
+        lines = process.stdout.splitlines()
+        self.assertEqual(len(lines), 26)
+        self.assertTrue(all('100%25' in line for line in lines))
+        self.assertTrue(all(len(line) <= len('::notice::') + 2002 for line in lines))
+
     def test_long_stack_is_bounded_but_keeps_origin_and_nested_cause(self):
         stack = 'at origin(Origin.kt:1)\n' + '  at framework.method(File.java:1)\n' * 1000
         stack += 'Caused by: java.lang.IllegalStateException: nested cause'

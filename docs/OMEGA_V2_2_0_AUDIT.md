@@ -1,6 +1,36 @@
 # Kiểm toán nâng cấp ViNext Tactile v2.2.0
 
-> **Nguồn trạng thái hiện tại: [checks của PR#5](https://github.com/BachDaThan/vinext-tactile/pull/5/checks).** Lượt PR52327683148 sau run xanh bên dưới bị lỗi focus ở KVM API35; không dùng kết quả run cũ để coi PR hiện tại xanh. Người dùng cấp phép sửa focus và đúng1 vòng CI mới; kế hoạch và phạm vi ở đầu báo cáo, kết quả cuối được ghi trong PR#5 để không push tài liệu gây thêm vòng CI. Agent chưa merge main hay phát hành APK; production signing/release vẫn chỉ trên main.
+> **Nguồn trạng thái hiện tại: [checks của PR#5](https://github.com/BachDaThan/vinext-tactile/pull/5/checks).** Mốc cff5a16/run52411350177 đã FAIL ở counter19/22, không dùng run xanh cũ thay kết quả head. Đợt cuối được cấp phép đúng1 vòng mới để kiểm từng receipt OS→View→JNI và insets/state sau wake; kế hoạch, bằng chứng và giới hạn ở đầu báo cáo, kết quả cuối trong mô tả/comment PR#5 để không push thêm gây vòng CI thứ hai. Agent chưa merge main hay phát hành APK.
+
+## PR#5: đối chiếu từng OS sample với native, vòng cuối được cấp phép
+
+### Chẩn đoán trước khi viết code
+
+- Run52411350177/cff5a16: API35 nhận đủ callback View theo assertion cũ nhưng `totalEvents` chỉ tăng19; API31 tăng22. Không có danh tính/timestamp từng mẫu trong log cũ nên **không thể chỉ ra hồi tố chính xác3 mẫu nào**. Rect edge-to-edge khác nhau là dữ liệu geometry, chưa phải bằng chứng InputDispatcher chặn/gộp mẫu; đặc biệt điểm cũ250..418/800 không tự nhiên nằm ở cạnh1080×2400.
+- C11 `vt_engine_process_touch_vsync` trả về Zero-Drain **trước** `total_events++` khi cfg.screen_on=false; safe-zone status/nav trả về **sau** counter. Vì vậy totalEvents không phải bộ đếm mọi lần gọi JNI, và19/22 có thể là22 lần vào engine với3 lượt screen-off bypass. Không thay semantics counter để làm xanh.
+- Fixture cũ chỉ đợi PowerManager/display/window-ready sau KEYCODE_SLEEP/WAKE, chưa đợi service nhận ACTION_SCREEN_OFF/ON và công bố poll mới với native.zeroDrain tương ứng. Broadcast/lifecycle có thể chưa đồng bộ; cần kiểm tra production state, không gọi setScreenOnSafe(true) trong test để ép đúng.
+
+### So sánh thuật toán trước code
+
+| Phương án | Ascetics: CPU/RAM | Expansionists: nhiệt/pin | Wardens: treo/độ đúng | Synthesists / quyết định |
+|---|---|---|---|---|
+| A: chỉ đổi250/800 thành hằng tọa độ giữa màn, tăng sleep | Nhẹ nhưng vẫn phụ thuộc thiết bị | Không đồng bộ service sau wake | Không phân biệt batch/extra gesture/Zero-Drain; counter tổng vẫn mơ hồ | Loại khi đứng riêng |
+| B: giảm22, gọi thẳng JNI, tắt GuardPlugin hoặc tự bật native screen-on | Rẻ nhưng bỏ pipeline | Đổi hành vi/phạm vi kiểm chứng | PASS giả, vi phạm yêu cầu | Loại |
+| C: đổi C counter để tính cả Zero-Drain hoặc lặp lại event bị thiếu | Đụng native hot path không cần | Phá ý nghĩa screen-off/nhân đôi input | Che mẫu bypass, không chứng minh22 OS samples duy nhất | Loại |
+| D: insets→screen-safe rect có margin; real frame + một mẫu đang chờ; receipt định danh time/action/downTime và đo native pre/post trên main; đợi service/native screen state thực | Chỉ test:22 records hữu hạn, mỗi wait có deadline; không thêm thư viện | Không đổi APK/runtime/thermal/polling | Fail ngay đúng seq, không retry/ignore native thiếu; vẫn GuardPlugin thật | **Chọn D** |
+
+### Phạm vi và cách ghi kết quả
+
+Giữ103/36 Robolectric,5+1 instrumentation mỗi API31/35,22 OS injections và kiểm JNI không nới. Chỉ sửa test/diagnostic và thêm native unit regression dùng engine thật để chứng minh ý nghĩa counter, không mock app hay đổi production. Lấy WindowInsets system bars/display cutout/system gestures/mandatory gestures và vị trí View/decor trên screen, chọn đường đi ở phần giữa safe rect. Đợi native Zero-Drain=true sau sleep, rồi poll service mới/native=false sau wake trước baseline. Trước mỗi mẫu đợi frame thật; chỉ gửi mẫu sau khi mẫu trước đã có receipt đúng danh tính và native delta=1. Log từng mẫu gồm raw/local XY, action/time/downTime/history, native pre/post/zeroDrain và poll counter; extra callback không được dùng để bù mẫu thiếu.
+
+Người dùng cấp phép **đúng1 vòng cuối mới**: push sửa PR một lần, chỉ dùng run pull_request/synchronize đó; không dispatch/rerun/push thêm sau kết quả. Kết quả cuối ghi vào mô tả/comment PR#5, không lấy run lịch sử làm xanh head. Chưa có Java/Gradle/SDK/KVM local; portable và syntax không thay runtime CI.
+
+### Kiểm local trước push đợt cuối
+
+- Native unit dùng engine C thật tái hiện22 lần gọi với3 Zero-Drain +19 counted, đồng thời chứng minh safe-zone bypass vẫn tăng counter. Đây là kiểm semantics counter, **không phải bằng chứng3 timestamp lịch sử thực sự rơi ở nhánh này**.
+- `make validate` PASS **0,067s**; `make test` PASS **9,020s**, BS-1..11/zero-allocation/engine2536 B/Node3962/ABI C11+C++ cùng **14 report/annotation regressions +11 APK-parser regressions**. Log tạm `build/reports/final-touch/local-validation.log`; không phải benchmark M51.
+-41 Kotlin files parse sạch (không phải compile); shell/Python/YAML,103/36/5+1,main-only/all-tier release guards PASS. Không có Java/Gradle/SDK/adb/KVM local. Không đổi code production Android/Plugin/native, assets, Gradle hoặc workflow.
+- Logs `[v220-touch]` có budget độc lập26 dòng đủ22 receipt +geometry/native-ready, mỗi dòng≤2000 ký tự và escape; full log giữ trong artifact. Regression bảo đảm đủ cả seq1..22, giới hạn flood, và stdout `hard_failures=0` không thể ghi đè XML failure/count. Tất cả assertions22 gốc giữ, thêm22 receipt duy nhất vànativeDelta=1 từng mẫu; không resubmit event thiếu.
 
 ## PR#5: sửa tiền điều kiện màn hình/focus, đúng1 vòng mới (2026-12-28)
 

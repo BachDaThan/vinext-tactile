@@ -16,6 +16,7 @@ def main():
     args = parser.parse_args()
     seen = set()
     emitted = 0
+    touch_emitted = 0
     pattern = re.compile(r"\[bench\]|\[wasm-bench\]|\[BS-11|hard_failures=|^\[v220-focus\] " if args.metrics else
                          r"^e: |Caused by:|AssertionError|Exception:|Error:|FAILURE:| FAILED|error:|What went wrong|> .*(failed|Failed|Could not)")
     for name in args.logs:
@@ -24,11 +25,19 @@ def main():
             continue
         lines = path.read_text(errors="replace").splitlines()
         for line in lines:
-            if emitted < 20 and pattern.search(line) and line not in seen:
+            # Keep all 22 event identities plus geometry/native-readiness even
+            # when the independent 20-line general diagnostic budget is used.
+            touch_line = args.metrics and line.startswith("[v220-touch] ")
+            allowed = ((touch_line and touch_emitted < 26) or
+                       (not touch_line and emitted < 20 and pattern.search(line)))
+            if allowed and line not in seen:
                 seen.add(line)
                 kind = "notice" if args.metrics else "error"
                 print(f"::{kind}::{escape(line[:2000])}")
-                emitted += 1
+                if touch_line:
+                    touch_emitted += 1
+                else:
+                    emitted += 1
         if not args.metrics and lines:
             # A timed-out Test task may not have written XML. Surface the last
             # started/completed methods instead of only the Gradle stack footer.

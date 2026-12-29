@@ -10,8 +10,10 @@ import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
+import android.view.Choreographer
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.WindowInsets
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -32,6 +34,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -122,6 +127,70 @@ class TactileInstrumentedTest {
         }
         Log.i("ViNextKvm", "[v220-focus] sdk=${Build.VERSION.SDK_INT} phase=$phase $state")
         return state
+    }
+
+    private fun telemetryOnMain(): NativeTactileEngine.TelemetrySnapshot {
+        lateinit var snapshot: NativeTactileEngine.TelemetrySnapshot
+        instrumentation.runOnMainSync { snapshot = NativeTactileEngine.getTelemetrySnapshot() }
+        return snapshot
+    }
+
+    private fun awaitDisplayFrame() {
+        val frame = CountDownLatch(1)
+        instrumentation.runOnMainSync {
+            Choreographer.getInstance().postFrameCallback { frame.countDown() }
+        }
+        assertTrue("Display did not produce a real frame", frame.await(2L, TimeUnit.SECONDS))
+    }
+
+    private data class TouchReceipt(
+        val action: Int,
+        val downTime: Long,
+        val eventTime: Long,
+        val rawX: Float,
+        val rawY: Float,
+        val nativeBefore: Long,
+        val nativeAfter: Long,
+        val zeroDrainBefore: Boolean,
+        val zeroDrainAfter: Boolean,
+    )
+
+    private fun safeTouchRect(
+        scenario: ActivityScenario<MainActivity>,
+        ripple: TouchRippleOverlayView,
+    ): Rect {
+        check(Build.VERSION.SDK_INT >= 30) { "The real-device CI matrix requires API31/35" }
+        lateinit var safe: Rect
+        scenario.onActivity { activity ->
+            val decor = activity.window.decorView
+            val insets = checkNotNull(ripple.rootWindowInsets) { "Attached View has no WindowInsets" }
+            val bars = insets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars())
+            val gestures = insets.getInsetsIgnoringVisibility(WindowInsets.Type.systemGestures())
+            val mandatory = insets.getInsetsIgnoringVisibility(WindowInsets.Type.mandatorySystemGestures())
+            val cutout = insets.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout())
+            val excluded = insets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or
+                WindowInsets.Type.systemGestures() or WindowInsets.Type.mandatorySystemGestures() or
+                WindowInsets.Type.displayCutout())
+            val ime = insets.getInsets(WindowInsets.Type.ime())
+            val origin = IntArray(2)
+            decor.getLocationOnScreen(origin)
+            safe = Rect(origin[0] + maxOf(excluded.left, ime.left),
+                origin[1] + maxOf(excluded.top, ime.top),
+                origin[0] + decor.width - maxOf(excluded.right, ime.right),
+                origin[1] + decor.height - maxOf(excluded.bottom, ime.bottom))
+            ripple.getLocationOnScreen(origin)
+            val viewScreen = Rect(origin[0], origin[1], origin[0] + ripple.width, origin[1] + ripple.height)
+            val visibleFrame = Rect()
+            ripple.getWindowVisibleDisplayFrame(visibleFrame)
+            check(safe.intersect(viewScreen) && safe.intersect(visibleFrame)) { "No visible inset-safe touch area" }
+            val margin = (32f * ripple.resources.displayMetrics.density).toInt().coerceAtLeast(1)
+            safe.inset(margin, margin)
+            check(safe.width() > 100 && safe.height() > 100) { "Inset-safe touch area is too small: $safe" }
+            Log.i("ViNextKvm", "[v220-touch] sdk=${Build.VERSION.SDK_INT} phase=geometry " +
+                "viewScreen=$viewScreen bars=$bars gestures=$gestures mandatory=$mandatory cutout=$cutout " +
+                "safeScreen=$safe marginPx=$margin oldPathSafe=${safe.contains(250, 800) && safe.contains(418, 800)}")
+        }
+        return safe
     }
 
     @Before
@@ -309,14 +378,36 @@ class TactileInstrumentedTest {
             // touch listener. UiAutomation injects through Android InputDispatcher
             // without disabling the real GuardPlugin accessibility service.
             val received = AtomicInteger()
+            val duplicateReceipts = AtomicInteger()
+            val sentTimes = ConcurrentHashMap<Long, Int>()
+            val receipts = ConcurrentHashMap<Long, TouchReceipt>()
             lateinit var ripple: TouchRippleOverlayView
             scenario.onActivity { activity ->
                 ripple = TouchRippleOverlayView(activity)
                 // Test-only View flag; do not add a wakelock/lockscreen bypass to MainActivity.
                 ripple.keepScreenOn = true
                 ripple.setOnTouchListener { _, event ->
+                    // Both snapshots bracket the REAL production adapter on its main
+                    // thread. No test call to processTouchSafe/JNI can fill a missing sample.
+                    val pre = NativeTactileEngine.getTelemetrySnapshot()
                     ripple.recordMotionEvent(event)
+                    val post = NativeTactileEngine.getTelemetrySnapshot()
                     received.incrementAndGet()
+                    val seq = sentTimes[event.eventTime]
+                    val receipt = TouchReceipt(event.actionMasked, event.downTime, event.eventTime,
+                        event.rawX, event.rawY, pre.totalEvents, post.totalEvents, pre.zeroDrain, post.zeroDrain)
+                    Log.i("ViNextKvm", "[v220-touch] sdk=${Build.VERSION.SDK_INT} seq=${seq ?: -1} " +
+                        "action=${event.actionMasked} eventTime=${event.eventTime} downTime=${event.downTime} " +
+                        "raw=${event.rawX},${event.rawY} local=${event.x},${event.y} source=${event.source} " +
+                        "history=${event.historySize} historyTimes=" +
+                        (0 until minOf(event.historySize, 8)).joinToString(",") { event.getHistoricalEventTime(it).toString() } +
+                        " native=${pre.totalEvents}->${post.totalEvents} delta=${post.totalEvents - pre.totalEvents} " +
+                        "zeroDrain=${pre.zeroDrain}->${post.zeroDrain} polls=${TactileOverlayService.status.thermalPolls}")
+                    // Only a real callback with this injected timestamp can acknowledge
+                    // that sample. Unrelated Safe-Null gestures never advance its receipt.
+                    if (seq != null && receipts.putIfAbsent(event.eventTime, receipt) != null) {
+                        duplicateReceipts.incrementAndGet()
+                    }
                     true
                 }
                 activity.setContentView(ripple)
@@ -328,32 +419,65 @@ class TactileInstrumentedTest {
             await("KEYCODE_SLEEP did not turn off the emulator display") { !power.isInteractive }
             val sleeping = touchWindowState(scenario, ripple)
             assertFalse("A sleeping display must not pass touch readiness: $sleeping", sleeping.ready)
-            Log.i("ViNextKvm", "[v220-focus] sdk=${Build.VERSION.SDK_INT} phase=sleeping $sleeping")
+            // Display state can lead the asynchronous SCREEN_OFF/ON broadcasts.
+            // Let the real service/native pipeline finish each transition, not just WM.
+            await("SCREEN_OFF did not reach native Zero-Drain", diagnostics = { telemetryOnMain().toString() }) {
+                telemetryOnMain().zeroDrain
+            }
+            Log.i("ViNextKvm", "[v220-focus] sdk=${Build.VERSION.SDK_INT} phase=sleeping $sleeping nativeZeroDrain=true")
             wakeAndUnlockDisplay()
             scenario.moveToState(Lifecycle.State.RESUMED)
-            val ready = awaitTouchWindow(scenario, ripple, "after-wake")
-            assertTrue("All 22 screen coordinates must lie inside the visible View: $ready",
-                ready.bounds.contains(250, 800) && ready.bounds.contains(418, 800))
-            instrumentation.waitForIdleSync()
-            val before = NativeTactileEngine.getTelemetrySnapshot()
-            val downTime = SystemClock.uptimeMillis()
-            for (i in 0 until 22) {
-                val action = when (i) { 0 -> MotionEvent.ACTION_DOWN; 21 -> MotionEvent.ACTION_UP; else -> MotionEvent.ACTION_MOVE }
-                val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, 250f + i * 8f, 800f, 0)
-                // Unlike sendPointerSync, UiAutomation does not supply a default
-                // SOURCE_TOUCHSCREEN. Do not rely on API-specific routing of
-                // SOURCE_UNKNOWN, or on a fixed sleep to defeat move batching.
-                event.source = InputDevice.SOURCE_TOUCHSCREEN
-                assertTrue("OS rejected MotionEvent injection", automation.injectInputEvent(event, true))
-                event.recycle()
-                await("Window did not receive OS sample ${i + 1}; received=${received.get()}", timeoutMs = 2_000L) {
-                    received.get() >= i + 1
-                }
-                SystemClock.sleep(25L)
+            awaitTouchWindow(scenario, ripple, "after-wake")
+            val wakePolls = TactileOverlayService.status.thermalPolls
+            requestPoll()
+            await("Awake service poll must clear native Zero-Drain", diagnostics = { telemetryOnMain().toString() }) {
+                val native = telemetryOnMain()
+                TactileOverlayService.status.running && TactileOverlayService.status.thermalPolls > wakePolls &&
+                    power.isInteractive && !native.zeroDrain
             }
-            instrumentation.waitForIdleSync()
-            snap = NativeTactileEngine.getTelemetrySnapshot()
+            Log.i("ViNextKvm", "[v220-touch] sdk=${Build.VERSION.SDK_INT} phase=native-ready " +
+                "polls=${TactileOverlayService.status.thermalPolls} zeroDrain=${telemetryOnMain().zeroDrain}")
+            val safe = safeTouchRect(scenario, ripple)
+            val before = telemetryOnMain()
+            val downTime = SystemClock.uptimeMillis()
+            var previousTime = downTime - 1L
+            for (i in 0 until 22) {
+                awaitDisplayFrame()
+                await("Event timestamp must advance", timeoutMs = 1_000L) { SystemClock.uptimeMillis() > previousTime }
+                val eventTime = SystemClock.uptimeMillis()
+                previousTime = eventTime
+                val action = when (i) { 0 -> MotionEvent.ACTION_DOWN; 21 -> MotionEvent.ACTION_UP; else -> MotionEvent.ACTION_MOVE }
+                val x = safe.left + safe.width() * (0.35f + 0.30f * i / 21f)
+                val y = safe.exactCenterY()
+                assertTrue("Sample ${i + 1} outside safe insets: $safe", safe.contains(x.toInt(), y.toInt()))
+                sentTimes[eventTime] = i + 1
+                val event = MotionEvent.obtain(downTime, eventTime, action, x, y, 0)
+                event.source = InputDevice.SOURCE_TOUCHSCREEN
+                try {
+                    assertTrue("OS rejected sample ${i + 1}", automation.injectInputEvent(event, true))
+                } finally {
+                    event.recycle()
+                }
+                // Exactly one sample outstanding: no aggregate counter can let a
+                // different/batched/Safe-Null event stand in for this injected sample.
+                await("Missing OS receipt seq=${i + 1} time=$eventTime action=$action; callbacks=${received.get()}",
+                    timeoutMs = 2_000L, diagnostics = { "receivedTimes=${receipts.keys}" }) {
+                    receipts.containsKey(eventTime)
+                }
+                val receipt = checkNotNull(receipts[eventTime])
+                assertEquals("Wrong action at seq=${i + 1}: $receipt", action, receipt.action)
+                assertEquals("Wrong gesture at seq=${i + 1}: $receipt", downTime, receipt.downTime)
+                assertEquals("Wrong timestamp at seq=${i + 1}: $receipt", eventTime, receipt.eventTime)
+                assertEquals("Wrong raw X at seq=${i + 1}", x, receipt.rawX, 1f)
+                assertEquals("Wrong raw Y at seq=${i + 1}", y, receipt.rawY, 1f)
+                assertFalse("Native still sleeping at seq=${i + 1}: $receipt", receipt.zeroDrainBefore || receipt.zeroDrainAfter)
+                assertEquals("Adapter/native count gap at seq=${i + 1}: $receipt", 1L,
+                    receipt.nativeAfter - receipt.nativeBefore)
+            }
+            snap = telemetryOnMain()
             assertTrue("All 22 OS events must reach the actual View", received.get() >= 22)
+            assertEquals("Must receive 22 distinct injected samples", 22, receipts.size)
+            assertEquals("Injected samples must not be delivered twice", 0, duplicateReceipts.get())
             assertTrue("Window events must actually reach JNI; received=${snap.totalEvents - before.totalEvents}",
                 snap.totalEvents - before.totalEvents >= 22L)
             assertEquals("No genuine gesture should be rejected", 0L,
