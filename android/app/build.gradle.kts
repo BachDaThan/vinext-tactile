@@ -1,4 +1,5 @@
 import java.io.File
+import java.time.Duration
 import java.util.Base64
 
 plugins {
@@ -11,13 +12,14 @@ val releaseSigningDir = layout.buildDirectory.dir("signing").get().asFile
 android {
     namespace = "com.vinext.tactile"
     compileSdk = 36
+    ndkVersion = "27.0.12077973"
 
     defaultConfig {
         applicationId = "com.vinext.tactile"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "2.1.1"
+        versionCode = 6
+        versionName = "2.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -28,7 +30,7 @@ android {
         externalNativeBuild {
             cmake {
                 arguments += listOf("-DANDROID_STL=none")
-                cFlags += listOf("-std=c11", "-O3", "-Wall", "-Wextra")
+                cFlags += listOf("-std=c11", "-O3", "-Wall", "-Wextra", "-Werror")
                 cppFlags += listOf("-std=c++17", "-O3", "-fno-exceptions", "-fno-rtti")
             }
         }
@@ -49,8 +51,11 @@ android {
         ?.trimEnd('\r', '\n')
         ?.takeIf { it.isNotEmpty() }
 
+    require(envKeyPassword == null || envStorePassword == null || envKeyPassword == envStorePassword) {
+        "JDK 17 PKCS12 requires KEY_PASSWORD == KEYSTORE_PASSWORD; refusing key rotation"
+    }
     val releaseSigningConfig = if (envKeystoreBase64 != null && envStorePassword != null && envKeyAlias != null) {
-        val keystoreFile = File(releaseSigningDir, "release.jks")
+        val keystoreFile = File(releaseSigningDir, "release.p12")
         val decodedBytes = Base64.getDecoder().decode(envKeystoreBase64)
         releaseSigningDir.mkdirs()
         if (!keystoreFile.exists() || !keystoreFile.readBytes().contentEquals(decodedBytes)) {
@@ -140,13 +145,21 @@ dependencies {
     testImplementation("androidx.test.ext:junit:1.2.1")
 
     // Tier 3: Real Android KVM emulator instrumented tests
+    androidTestImplementation("androidx.test:core:1.6.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test:rules:1.6.1")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }
 
 tasks.withType<Test>().configureEach {
+    // Keep unavailable framework downloads or a wedged test from consuming the
+    // whole CI job before its diagnostic/report-upload steps can run.
+    timeout.set(Duration.ofMinutes(12))
+    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+    systemProperty("sun.net.client.defaultConnectTimeout", "20000")
+    systemProperty("sun.net.client.defaultReadTimeout", "60000")
     testLogging {
+        showStandardStreams = true
         events("started", "skipped", "failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
     }

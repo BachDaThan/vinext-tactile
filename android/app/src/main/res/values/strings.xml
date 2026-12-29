@@ -17,12 +17,12 @@
     <string name="check_ota_btn">Kiểm tra cập nhật (SLH-DSA)</string>
     <string name="hot_swap_wasm_btn">Cập nhật nóng quy tắc (.wasm)</string>
 
-    <string name="tuning_section_filters">Lõi Lọc Cảm Ứng (C11 Zero-Alloc v2.0)</string>
+    <string name="tuning_section_filters">Lõi Lọc Cảm Ứng (C11 Zero-Alloc v2.2.0)</string>
     <string name="switch_one_euro">Lọc rung 1€ Filter &amp; Dự đoán quỹ đạo</string>
     <string name="switch_vsync_lock">Khóa pha VSync (Choreographer Extrapolation)</string>
     <string name="switch_ghost_mirror">Khử bóng ma đối xứng (Ghost-Mirror &lt; 0.2µs)</string>
     <string name="switch_mezo_tune">Tự tối ưu MeZO O(1) (β / τ thích nghi)</string>
-    <string name="switch_heat_hyst" formatted="false">HeatGuard Hysteresis (38.5°C bật / 36.5°C ngắt)</string>
+    <string name="switch_heat_hyst" formatted="false">HeatGuard: ≤5 điểm 35,8/36,2°C · OEM 37,0/38,5°C</string>
     <string name="switch_lif">Màng xung LIF &amp; Quản trị bộ đệm FIFO</string>
     <string name="switch_palm_wet">Chống mồ hôi, giọt nước &amp; lòng bàn tay</string>
     <string name="switch_discharge_btn">Nút xả tụ 1 chạm nổi (tự mờ sau 3s)</string>
@@ -42,7 +42,14 @@
     <string name="probe_hint">Đặt lần lượt tối đa 10 ngón tay lên vùng này trong 2 giây để tự động nhận diện màn hình linh kiện (&lt;=5 điểm) hay màn zin (10 điểm).</string>
     <string name="probe_save">Lưu hồ sơ phần cứng</string>
     <string name="notif_channel_name">ViNext Tactile Shield</string>
-    <string name="notif_running_title">ViNext Tactile v2.0 đang bảo vệ</string>
-    <string name="notif_running_text">Chạy 0-Root · Safe-Null &amp; Đảo cực 33ms sẵn sàng</string>
+    <string name="notif_running_title">ViNext Tactile v%1$s đang bảo vệ</string>
+    <string name="notif_running_text">0-Root · HeatGuard theo màn · Auto Safe-Null 1ms không chớp</string>
     <string name="notif_zero_drain" formatted="false">Chế độ ngủ đông 0% CPU (Màn hình tắt)</string>
+    <string name="notif_auto_eco">Auto-Eco · Tắt tia sáng VSync. Hãy kiểm tra ứng dụng nền để máy hạ về 32–34°C.</string>
+    <string name="battery_heat_channel">Nhắc nghỉ tản nhiệt pin</string>
+    <string name="battery_heat_title">Pin từ 39°C — nên nghỉ tản nhiệt 3 phút</string>
+    <string name="battery_heat_warning">Hệ số lão hóa nhiệt tương đối: %1$.2f× so với 25°C (ước lượng Q10). Hãy nghỉ 3 phút, ngừng sạc nếu an toàn và để máy thoáng.</string>
+    <string name="notification_permission_granted">Thông báo nhiệt: Đã bật</string>
+    <string name="notification_permission_missing">Thông báo nhiệt: Chưa được phép — rung vẫn hoạt động nếu thiết bị hỗ trợ</string>
+    <string name="notification_permission_button">Kiểm tra / cấp quyền thông báo</string>
 </resources>

@@ -289,7 +289,109 @@ static void test_v2_mezo_and_heat_hysteresis(void) {
            before.tuned_beta, after.tuned_beta, before.tuned_tau_ms, after.tuned_tau_ms);
 }
 
+static void test_v220_profile_adpf_and_arrhenius(void) {
+    vt_config_t cfg;
+    vt_config_init_default(&cfg, VT_PROFILE_REPLACEMENT_5PT);
+    vt_engine_t eng;
+    vt_engine_init(&eng, &cfg);
+    assert(eng.heat_hyst.preheat_c == 35.8f);
+    assert(eng.heat_hyst.engage_c == 36.2f);
+    assert(eng.heat_hyst.release_c == 35.0f);
+    assert(vt_heat_hyst_preheat_tighten(&eng.heat_hyst, 35.79f, 5u) == 0.0f);
+    assert(vt_heat_hyst_preheat_tighten(&eng.heat_hyst, 35.8f, 5u) > 0.0f);
+    assert(!vt_heat_hyst_update(&eng.heat_hyst, 36.19f));
+    assert(vt_heat_hyst_update(&eng.heat_hyst, 36.2f));
+    assert(vt_heat_hyst_update(&eng.heat_hyst, 35.0f));
+    assert(vt_heat_hyst_update(&eng.heat_hyst, NAN));
+    assert(!vt_heat_hyst_update(&eng.heat_hyst, 34.99f));
+
+    vt_engine_update_thermal_adpf(&eng, 1000000ULL, 32.0f, -300.0f, false, 0.749f);
+    assert(!eng.heat_hyst.predictive_active);
+    vt_engine_update_thermal_adpf(&eng, 2000000ULL, 32.0f, -300.0f, false, 0.75f);
+    assert(eng.heat_hyst.predictive_active);
+    assert(!eng.heat_hyst.engaged);
+    vt_touch_event_t ev = {2100000ULL, 0, VT_ACTION_DOWN, 500.0f, 1000.0f, 0.65f, 24.0f};
+    vt_touch_output_t out;
+    vt_engine_process_touch(&eng, &ev, &out);
+    assert(out.decision == VT_DECISION_PASS);
+    assert(out.flags & VT_OUT_FLAG_ADPF_PREEMPTIVE);
+    assert(out.flags & VT_OUT_FLAG_FLUSH_RECOMMENDED);
+    vt_telemetry_t tel;
+    vt_engine_get_telemetry(&eng, &tel);
+    assert(tel.preheat_tighten >= 0.45f);
+    assert(tel.headroom_valid && tel.predictive_active);
+
+    /* Bad/unsupported forecast falls back to measured temperature, not a false alarm. */
+    vt_engine_update_thermal_adpf(&eng, 3000000ULL, 32.0f, -300.0f, false, NAN);
+    assert(!eng.heat_hyst.predictive_active && !eng.pino.headroom_valid);
+    vt_engine_update_thermal_adpf(&eng, 4000000ULL, 32.0f, -300.0f, false, INFINITY);
+    assert(!eng.heat_hyst.predictive_active);
+    vt_engine_update_thermal_adpf(&eng, 5000000ULL, 32.0f, -300.0f, false, -0.1f);
+    assert(!eng.heat_hyst.predictive_active);
+    vt_engine_update_thermal_adpf(&eng, 6000000ULL, 32.0f, -300.0f, false, 0.9f);
+    ev.timestamp_us = 6000000ULL + VT_ADPF_MAX_AGE_US + 1ULL;
+    ev.action = VT_ACTION_UP;
+    vt_engine_process_touch(&eng, &ev, &out);
+    assert(!eng.pino.headroom_valid && !eng.heat_hyst.predictive_active);
+    assert(!(out.flags & VT_OUT_FLAG_ADPF_PREEMPTIVE));
+
+    assert(fabsf(vt_pino_battery_aging_factor(25.0f) - 1.0f) < 0.00001f);
+    assert(fabsf(vt_pino_battery_aging_factor(35.0f) - 2.0f) < 0.00001f);
+    assert(fabsf(vt_pino_battery_aging_factor(45.0f) - 4.0f) < 0.00001f);
+    assert(vt_pino_battery_aging_factor(NAN) == 1.0f);
+    cfg.max_pointers = 10u;
+    vt_engine_configure(&eng, &cfg);
+    assert(eng.heat_hyst.preheat_c == 37.0f && eng.heat_hyst.engage_c == 38.5f);
+    assert(!vt_heat_hyst_update(&eng.heat_hyst, 36.4f));
+    assert(vt_heat_hyst_update(&eng.heat_hyst, 38.5f));
+    assert(vt_heat_hyst_update(&eng.heat_hyst, 36.5f));
+    assert(!vt_heat_hyst_update(&eng.heat_hyst, 36.49f));
+
+    /* Boot-time zero and backwards clocks cannot bypass cooldown. */
+    vt_heat_hyst_reset(&eng.heat_hyst);
+    vt_heat_hyst_update_headroom(&eng.heat_hyst, 0.75f);
+    assert(vt_heat_hyst_should_auto_flush(&eng.heat_hyst, 0ULL, 0ULL));
+    assert(!vt_heat_hyst_should_auto_flush(&eng.heat_hyst, 1ULL, 0ULL));
+    assert(!vt_heat_hyst_should_auto_flush(&eng.heat_hyst, 17999ULL, 0ULL));
+    assert(vt_heat_hyst_should_auto_flush(&eng.heat_hyst, 18000ULL, 0ULL));
+    assert(!vt_heat_hyst_should_auto_flush(&eng.heat_hyst, 17999ULL, 0ULL));
+    printf("  [unit-v220] 35.8/36.2/<35.0C, OEM unchanged, ADPF .75/NaN/expiry, Q10 1/2/4, cooldown edges OK\n");
+}
+
+/* total_events counts awake engine work, not every FFI entry. Reproduce a
+ * 19/22 count without losing any call; safe-zone bypasses still count. */
+static void test_touch_counter_after_screen_transition(void) {
+    vt_config_t cfg;
+    vt_config_init_default(&cfg, VT_PROFILE_REPLACEMENT_5PT);
+    cfg.features = 0u;
+    vt_engine_t eng;
+    vt_engine_init(&eng, &cfg);
+    vt_engine_set_screen_on(&eng, false);
+    vt_touch_event_t ev = {1000000ULL, 0, VT_ACTION_DOWN, 540.0f, 1200.0f, 0.5f, 20.0f};
+    vt_touch_output_t out;
+    for (uint32_t i = 0u; i < 22u; ++i) {
+        if (i == 3u) vt_engine_set_screen_on(&eng, true);
+        ev.timestamp_us += 20000ULL;
+        ev.action = (i == 0u) ? VT_ACTION_DOWN : ((i == 21u) ? VT_ACTION_UP : VT_ACTION_MOVE);
+        vt_engine_process_touch(&eng, &ev, &out);
+        if (i < 3u) {
+            assert(out.decision == VT_DECISION_BYPASS_DISABLED);
+            assert((out.flags & VT_OUT_FLAG_ZERO_DRAIN) != 0u);
+            assert(eng.tel.total_events == 0ULL);
+        } else {
+            assert(eng.tel.total_events == (uint64_t)(i - 2u));
+        }
+    }
+    assert(eng.tel.total_events == 19ULL);
+    ev.y = 1.0f;
+    vt_engine_process_touch(&eng, &ev, &out);
+    assert(out.decision == VT_DECISION_BYPASS_SAFE_ZONE);
+    assert(eng.tel.total_events == 20ULL);
+    printf("  [unit-touch-count] 22 real engine calls: 3 Zero-Drain + 19 counted; safe-zone counts too OK\n");
+}
+
 int main(void) {
+    test_touch_counter_after_screen_transition();
     test_state_budget();
     test_one_euro_deadband_and_prediction();
     test_lif_duplicate_and_up_safety();
@@ -301,6 +403,7 @@ int main(void) {
     test_v2_vsync_extrapolation();
     test_v2_ghost_mirror_disentangler();
     test_v2_mezo_and_heat_hysteresis();
-    printf("[PASS] All C11 unit tests (v2.0) passed!\n");
+    test_v220_profile_adpf_and_arrhenius();
+    printf("[PASS] All C11 unit tests (v2.2.0) passed!\n");
     return 0;
 }

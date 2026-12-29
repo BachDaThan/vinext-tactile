@@ -1,6 +1,7 @@
 package com.vinext.tactile.core
 
 import android.content.Context
+import com.vinext.tactile.BuildConfig
 import android.os.Handler
 import android.os.Looper
 import org.json.JSONObject
@@ -10,13 +11,14 @@ import java.net.URL
 import java.util.concurrent.Executors
 
 /**
- * Hot-Swap Wasm OTA Manager (ViNext Tactile v2.1.0):
+ * Hot-Swap Wasm OTA Manager (ViNext Tactile v2.2.0):
  * - Loads bundled verified assets/tactile_rules.wasm.vnm1 at startup.
  * - Fetches latest tactile_rules.wasm.vnm1 + tactile_rules.slhdsa.pub (~17 KB) from GitHub Releases.
  * - Verifies VNM1 + SHA3-256 + SLH-DSA-SHAKE-128f in native C11 and atomically hot-swaps without restart.
  */
 object OtaUpdateManager {
 
+    const val BUNDLED_RULES_VERSION = 220
     const val WASM_VNM1_ASSET = "tactile_rules.wasm.vnm1"
     const val WASM_PUB_ASSET = "tactile_rules.slhdsa.pub"
 
@@ -46,6 +48,9 @@ object OtaUpdateManager {
 
     /** Load & atomically activate the bundled verified ViNext (.vn -> .wasm) ruleset from APK assets. */
     fun loadBundledRules(context: Context): Boolean {
+        // Reopening Dashboard must not replace a newer hot-swapped module, nor
+        // repeatedly verify the same bundled signature on the main thread.
+        if (NativeTactileEngine.getWasmTelemetry().activeVersion >= BUNDLED_RULES_VERSION) return true
         return runCatching {
             val vnm1 = context.assets.open(WASM_VNM1_ASSET).use { it.readBytes() }
             val pkHex = context.assets.open(WASM_PUB_ASSET).bufferedReader().use { it.readText() }
@@ -63,7 +68,7 @@ object OtaUpdateManager {
                     connectTimeout = 6000
                     readTimeout = 6000
                     setRequestProperty("Accept", "application/vnd.github+json")
-                    setRequestProperty("User-Agent", "ViNext-Tactile/2.1.0")
+                    setRequestProperty("User-Agent", "ViNext-Tactile/${BuildConfig.VERSION_NAME}")
                 }
                 val jsonText = apiConn.inputStream.use { readAllBytes(it).toString(Charsets.UTF_8) }
                 val assets = JSONObject(jsonText).optJSONArray("assets")
@@ -124,7 +129,7 @@ object OtaUpdateManager {
             requestMethod = "GET"
             connectTimeout = 6000
             readTimeout = 8000
-            setRequestProperty("User-Agent", "ViNext-Tactile/2.1.0")
+            setRequestProperty("User-Agent", "ViNext-Tactile/${BuildConfig.VERSION_NAME}")
         }
         return conn.inputStream.use { readAllBytes(it) }
     }

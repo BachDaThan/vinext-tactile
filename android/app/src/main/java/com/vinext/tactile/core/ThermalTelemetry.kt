@@ -24,13 +24,9 @@ object ThermalTelemetry {
         val rawCurrentUa = runCatching {
             bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) ?: 0
         }.getOrDefault(0)
-        // Guard Int.MIN_VALUE sentinel returned by some OEMs/emulators
-        val currentMa = if (rawCurrentUa == Int.MIN_VALUE) {
-            0f
-        } else {
-            val rawLong = rawCurrentUa.toLong()
-            if (kotlin.math.abs(rawLong) > 15_000L) (rawLong / 1000f) else rawLong.toFloat()
-        }
+        // Android documents CURRENT_NOW in microamperes, including small idle
+        // readings. Never guess mA from magnitude (e.g. -12000 uA is -12 mA).
+        val currentMa = currentMicroampsToMilliamps(rawCurrentUa)
 
         return ThermalReading(
             tempC = (rawTemp / 10f).coerceIn(-10f, 75f),
@@ -38,4 +34,7 @@ object ThermalTelemetry {
             charging = charging,
         )
     }
+
+    fun currentMicroampsToMilliamps(rawCurrentUa: Int): Float =
+        if (rawCurrentUa == Int.MIN_VALUE) 0f else (rawCurrentUa / 1000f).coerceIn(-15000f, 15000f)
 }

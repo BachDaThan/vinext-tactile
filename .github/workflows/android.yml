@@ -7,68 +7,39 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   tier1-native-digital-twin:
-    name: "Tier 1: C11 Core v2.0, Digital Twin & PQ SLH-DSA"
+    name: "Tier 1: C11 v2.2.0, BS-11, signed v220 Wasm"
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Compile, Zero-Alloc Check, Digital Twin, Black-Swan & PQ OTA Suite
-        run: make test
-      - name: Repository Structural Validation (Split-Substrate v2.0)
-        run: python3 scripts/validate_repo.py
-
-  tier2-robolectric:
-    name: "Tier 2: Robolectric Multi-SDK Unit Tests (Core + Plugin)"
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-node@v4
         with:
-          distribution: temurin
-          java-version: "17"
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.11.1"
-      - name: Install Android SDK components (API 36 + NDK + CMake)
+          node-version: "22"
+      - name: Validate, zero-allocation, BS-1..11, Wasm and signature interoperability
+        shell: bash
         run: |
           set -euo pipefail
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
-          if [ -z "$SDKMANAGER" ]; then
-            SDKMANAGER="$(command -v sdkmanager || true)"
-          fi
-          if [ -z "$SDKMANAGER" ]; then
-            echo "::error::sdkmanager not found under $SDK_ROOT"
-            exit 1
-          fi
-          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
-          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
-          yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
-      - name: Run Robolectric unit tests (API 26, 30, 34, 35) & compile Plugin
-        shell: bash
-        run: |
-          set -o pipefail
-          gradle -p android :app:testDebugUnitTest :plugin:assembleDebug --no-daemon --stacktrace 2>&1 | tee /tmp/tier2.log
-      - name: Annotate Tier 2 failure summary
-        if: failure()
-        shell: bash
-        run: |
-          if [ -f /tmp/tier2.log ]; then
-            grep -E "Exception|Error:|Caused by:|e: |Cannot find source|Could not resolve" /tmp/tier2.log | head -n 10 | while IFS= read -r line; do
-              echo "::error::[Tier2] $line"
-            done
-          fi
+          mkdir -p build/reports
+          { make validate && make test; } 2>&1 | tee build/reports/tier1.log
+          python3 scripts/annotate_ci_failure.py --metrics build/reports/tier1.log
+          mkdir -p build/clang
+          (cd build/clang && clang -std=c11 -O3 -Wall -Wextra -Werror -I../../native/include -c ../../native/src/*.c) 2>&1 | tee build/reports/clang.log
+          echo "::notice::All native/src/*.c also compile with Clang C11/O3/Wall/Wextra/Werror (host, not NDK)."
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tier1-native-results
+          path: build/reports/
+          if-no-files-found: error
 
-  tier3-kvm-emulator:
-    name: "Tier 3: Real Android KVM Emulator Tests"
+  tier2-robolectric:
+    name: "Tier 2: Robolectric API 26, 30, 31, 35 + PKCS12 JDK17"
     runs-on: ubuntu-latest
-    needs: [tier1-native-digital-twin]
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5
@@ -78,58 +49,116 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.11.1"
-      - name: Enable KVM permissions
+      - name: Install SDK36, NDK27 and CMake
+        run: bash scripts/setup_android_ci.sh
+      - name: Verify JDK17 PKCS12 password/alias failure handling
+        run: bash scripts/test_keystore.sh
+      - name: Build both APKs and run real multi-SDK Android unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/reports
+          timeout --signal=TERM --kill-after=30s 20m gradle -p android :app:assembleDebug :app:testDebugUnitTest :plugin:assembleDebug --no-daemon --stacktrace 2>&1 | tee build/reports/tier2.log
+      - name: Annotate Android compile/test failures
+        if: failure()
+        run: python3 scripts/annotate_ci_failure.py build/reports/tier2.log
+      - name: Require executed v220 tests; skipped is NOT pass
+        if: always()
+        run: |
+          python3 scripts/check_test_results.py 'android/app/build/test-results/testDebugUnitTest/TEST-*.xml' \
+            --require-class com.vinext.tactile.V220ThermalProtectionRobolectricTest --minimum-tests 103 \
+            --require-class-count com.vinext.tactile.V220ThermalProtectionRobolectricTest=36 \
+            --out build/reports/tier2.json
+      - name: Build and audit both release variants with disposable CI-only identity (NO publish)
+        # Independent audit still runs after a unit-test failure. The failed
+        # test job remains failed and can NEVER unblock the main-only release.
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/check_release_build.sh 2>&1 | tee build/reports/release-audit.log
+      - name: Annotate release-variant audit failures
+        if: failure()
+        run: python3 scripts/annotate_ci_failure.py build/reports/release-audit.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tier2-robolectric-results
+          path: |
+            build/reports/
+            android/app/build/test-results/
+            android/app/build/reports/tests/
+          if-no-files-found: error
+
+  tier3-kvm-emulator:
+    name: "Tier 3: KVM API ${{ matrix.api }} — real OS + JNI + MotionEvent"
+    runs-on: ubuntu-latest
+    needs: [tier1-native-digital-twin]
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [31, 35]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - name: Enable and require hardware KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Install Android SDK components
-        run: |
-          set -euo pipefail
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
-          if [ -z "$SDKMANAGER" ]; then
-            SDKMANAGER="$(command -v sdkmanager || true)"
-          fi
-          if [ -z "$SDKMANAGER" ]; then
-            echo "::error::sdkmanager not found under $SDK_ROOT"
+          sudo udevadm settle
+          if [ ! -c /dev/kvm ]; then
+            echo "::error::Runner has no /dev/kvm device; hardware KVM is mandatory (no software-emulation fallback)."
             exit 1
           fi
-          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
-          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
-          echo "$SDK_ROOT/emulator" >> "$GITHUB_PATH"
-          yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "ndk;27.0.12077973" "cmake;3.22.1" "emulator" "platform-tools"
-      - name: Run Instrumented Tests + uinput/Sensor Hardware Scenarios on KVM Emulator
+          sudo chmod a+rw /dev/kvm
+          if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+            echo "::error::Runner cannot access /dev/kvm after udev settle/chmod."
+            exit 1
+          fi
+      - name: Install Android SDK and emulator
+        run: bash scripts/setup_android_ci.sh emulator platform-tools
+      - name: Boot full Android; inject sensor temperature 36.4 / 39.2 and real window MotionEvents
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: ${{ matrix.api }}
           target: google_apis
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: |
-            bash -eo pipefail -c 'gradle -p android :app:connectedDebugAndroidTest --no-daemon --stacktrace 2>&1 | tee /tmp/tier3.log'
-            bash -eo pipefail -c 'gradle -p android :app:installDebug :plugin:installDebug --no-daemon --stacktrace 2>&1 | tee -a /tmp/tier3.log'
-            bash -eo pipefail -c 'bash scripts/uinput_touch_injector.sh 2>&1 | tee -a /tmp/tier3.log'
-      - name: Annotate Tier 3 failure summary
+          emulator-options: -accel on -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -memory 3072 -cores 2
+          script: bash scripts/run_kvm_tests.sh
+      - name: Annotate KVM build/test failures
         if: failure()
-        shell: bash
-        run: |
-          if [ -f /tmp/tier3.log ]; then
-            grep -E "Exception|Error:|Caused by:|e: |AssertionError|FAILURES|INSTRUMENTATION_FAILED" /tmp/tier3.log | head -n 10 | while IFS= read -r line; do
-              echo "::error::[Tier3] $line"
-            done
-          fi
+        run: python3 scripts/annotate_ci_failure.py build/reports/kvm-build.log build/reports/kvm-gradle.log build/reports/kvm-scenario.log build/reports/kvm-39c.log build/reports/kvm-host.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tier3-kvm-api-${{ matrix.api }}-results
+          path: |
+            build/reports/
+            android/app/build/outputs/androidTest-results/
+            android/app/build/reports/androidTests/
+          if-no-files-found: error
 
   release-apk:
-    name: "Sign PKCS12 Core + GuardPlugin APKs, PQ VNVC & Publish Release"
+    name: "Release v2.2.0 — shared PKCS12 Core/GuardPlugin + VNM1 latest"
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: [tier1-native-digital-twin, tier2-robolectric, tier3-kvm-emulator]
+    timeout-minutes: 35
+    permissions:
+      contents: write
+    concurrency:
+      group: release-latest
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5
@@ -139,175 +168,80 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.11.1"
-      - name: Install Android SDK components (API 36 + NDK + CMake)
-        run: |
-          set -euo pipefail
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
-          if [ -z "$SDKMANAGER" ]; then
-            SDKMANAGER="$(command -v sdkmanager || true)"
-          fi
-          if [ -z "$SDKMANAGER" ]; then
-            echo "::error::sdkmanager not found under $SDK_ROOT"
-            exit 1
-          fi
-          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
-          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
-          yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
-
-      - name: Validate or Auto-Generate PKCS12 Release Keystore (JDK 17 Safe)
+      - name: Install SDK build tools
+        run: bash scripts/setup_android_ci.sh
+      - name: Verify the already-signed assets BEFORE building APK (rules-version 220)
+        run: make verify-assets
+      - name: Load existing PKCS12 key — NEVER silently generate or rotate release identity
+        shell: bash
         env:
-          EXISTING_KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          EXISTING_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          EXISTING_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          EXISTING_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          GH_TOKEN: ${{ secrets.GH_PAT }}
-          GH_REPO: ${{ github.repository }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          KEYSTORE_PATH="/tmp/release.jks"
-          VERIFY_JAVA="scripts/verify_keystore.java"
-
-          NEED_GENERATE="true"
-          HAD_KEY_PASSWORD="true"
-          if [ -z "$EXISTING_KEY_PASSWORD" ]; then
-            HAD_KEY_PASSWORD="false"
-          fi
-
-          if [ -n "$EXISTING_KEYSTORE_BASE64" ] && [ -n "$EXISTING_KEYSTORE_PASSWORD" ] && [ -n "$EXISTING_KEY_ALIAS" ]; then
-            if [ -z "$EXISTING_KEY_PASSWORD" ]; then
-              EXISTING_KEY_PASSWORD="$EXISTING_KEYSTORE_PASSWORD"
-            fi
-            rm -f "$KEYSTORE_PATH"
-            if printf '%s' "$EXISTING_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH" 2>/dev/null \
-               && keytool -list -keystore "$KEYSTORE_PATH" -storetype PKCS12 -storepass "$EXISTING_KEYSTORE_PASSWORD" -alias "$EXISTING_KEY_ALIAS" >/dev/null 2>&1 \
-               && java "$VERIFY_JAVA" "$KEYSTORE_PATH" "$EXISTING_KEYSTORE_PASSWORD" "$EXISTING_KEY_ALIAS" "$EXISTING_KEY_PASSWORD"; then
-              KEYSTORE_BASE64="$EXISTING_KEYSTORE_BASE64"
-              KEYSTORE_PASSWORD="$EXISTING_KEYSTORE_PASSWORD"
-              KEY_ALIAS="$EXISTING_KEY_ALIAS"
-              KEY_PASSWORD="$EXISTING_KEY_PASSWORD"
-              NEED_GENERATE="false"
-              if [ "$HAD_KEY_PASSWORD" = "false" ] && [ -n "${GH_TOKEN:-}" ]; then
-                printf '%s' "$KEY_PASSWORD" | gh secret set KEY_PASSWORD --repo "$GH_REPO"
-              fi
-            fi
-          fi
-
-          if [ "$NEED_GENERATE" = "true" ]; then
-            rm -f "$KEYSTORE_PATH"
-            KEYSTORE_PASSWORD="$(openssl rand -hex 16)"
-            KEY_ALIAS="vinext-tactile"
-            # CRITICAL for JDK 17 PKCS12: KEY_PASSWORD MUST match KEYSTORE_PASSWORD identically.
-            KEY_PASSWORD="${KEYSTORE_PASSWORD}"
-
-            keytool -genkeypair -v -keystore "$KEYSTORE_PATH" -storetype PKCS12 \
-              -storepass "$KEYSTORE_PASSWORD" -keypass "$KEY_PASSWORD" -alias "$KEY_ALIAS" \
-              -keyalg RSA -keysize 2048 -sigalg SHA256withRSA -validity 10000 \
-              -dname "CN=ViNext Tactile, OU=Mobile, O=ViNext, L=Ho Chi Minh City, C=VN"
-
-            keytool -list -keystore "$KEYSTORE_PATH" -storetype PKCS12 -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS"
-            java "$VERIFY_JAVA" "$KEYSTORE_PATH" "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD"
-
-            KEYSTORE_BASE64="$(base64 -w 0 "$KEYSTORE_PATH")"
-            if [ -n "${GH_TOKEN:-}" ]; then
-              printf '%s' "$KEYSTORE_BASE64"   | gh secret set KEYSTORE_BASE64   --repo "$GH_REPO"
-              printf '%s' "$KEYSTORE_PASSWORD" | gh secret set KEYSTORE_PASSWORD --repo "$GH_REPO"
-              printf '%s' "$KEY_ALIAS"         | gh secret set KEY_ALIAS         --repo "$GH_REPO"
-              printf '%s' "$KEY_PASSWORD"      | gh secret set KEY_PASSWORD      --repo "$GH_REPO"
-            fi
-          fi
-
+          : "${KEYSTORE_BASE64:?Configure the existing shared PKCS12 signing keystore}"
+          : "${KEYSTORE_PASSWORD:?Configure KEYSTORE_PASSWORD}"
+          : "${KEY_ALIAS:?Configure KEY_ALIAS}"
+          export KEY_PASSWORD="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+          test "$KEY_PASSWORD" = "$KEYSTORE_PASSWORD" || { echo "::error::JDK17 requires storePassword == keyPassword"; exit 1; }
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RUNNER_TEMP/release.p12"
+          java scripts/verify_keystore.java "$RUNNER_TEMP/release.p12"
+          echo "::add-mask::$KEYSTORE_BASE64"
           echo "::add-mask::$KEYSTORE_PASSWORD"
           echo "::add-mask::$KEY_PASSWORD"
-          echo "::add-mask::$KEYSTORE_BASE64"
           {
             echo "KEYSTORE_BASE64=$KEYSTORE_BASE64"
             echo "KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
             echo "KEY_ALIAS=$KEY_ALIAS"
             echo "KEY_PASSWORD=$KEY_PASSWORD"
           } >> "$GITHUB_ENV"
-
-      - name: Build signed Core & GuardPlugin Release APKs (shared PKCS12 key)
+      - name: Build both signed release APKs with the verified bundled rules
         run: |
           set -euo pipefail
-          gradle -p android :app:assembleRelease :plugin:assembleRelease --no-daemon
-
-          CORE_APK="android/app/build/outputs/apk/release/app-release.apk"
-          PLUGIN_APK="android/plugin/build/outputs/apk/release/plugin-release.apk"
-          test -f "$CORE_APK" || { echo "::error::Missing $CORE_APK"; exit 1; }
-          test -f "$PLUGIN_APK" || { echo "::error::Missing $PLUGIN_APK"; exit 1; }
-
-          cp "$CORE_APK" ViNext-Tactile-Core-release.apk
-          cp "$PLUGIN_APK" ViNext-Tactile-GuardPlugin-release.apk
-
-          # Verify 4 ABIs in Core APK
-          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
-            unzip -l ViNext-Tactile-Core-release.apk | grep -q "lib/${abi}/libvinext_tactile.so" \
-              || { echo "::error::Missing lib/${abi}/libvinext_tactile.so in Core APK"; exit 1; }
-          done
-
-          # Verify Guard Plugin stays lightweight (< 300 KB) with ZERO native .so
-          PLUGIN_SIZE="$(stat -c%s ViNext-Tactile-GuardPlugin-release.apk)"
-          echo "Guard Plugin APK size: ${PLUGIN_SIZE} bytes"
-          test "$PLUGIN_SIZE" -lt 307200 || { echo "::error::Guard Plugin exceeded 300 KB limit (${PLUGIN_SIZE} bytes)"; exit 1; }
-          if unzip -l ViNext-Tactile-GuardPlugin-release.apk | grep -qE "\.so$"; then
-            echo "::error::Guard Plugin must contain zero native .so libraries"
-            exit 1
-          fi
-
-      - name: Verify matching SHA-256 signing certificate between Core & GuardPlugin
-        run: |
-          set -euo pipefail
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          APKSIGNER="$(find "$SDK_ROOT/build-tools" -maxdepth 2 -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)"
-          if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
-            CORE_SHA="$("$APKSIGNER" verify --print-certs ViNext-Tactile-Core-release.apk | grep 'SHA-256 digest:' | head -n1 | awk '{print $NF}')"
-            PLUG_SHA="$("$APKSIGNER" verify --print-certs ViNext-Tactile-GuardPlugin-release.apk | grep 'SHA-256 digest:' | head -n1 | awk '{print $NF}')"
-            echo "Core cert SHA-256:   $CORE_SHA"
-            echo "Plugin cert SHA-256: $PLUG_SHA"
-            test -n "$CORE_SHA" && test "$CORE_SHA" = "$PLUG_SHA" \
-              || { echo "::error::Signing certificate mismatch between Core and GuardPlugin!"; exit 1; }
-          fi
-
-      - name: Generate & Verify Post-Quantum SLH-DSA-SHAKE-128f VNVC & VNM1 Wasm Capsules
+          gradle -p android :app:assembleRelease :plugin:assembleRelease --no-daemon --stacktrace
+          cp android/app/build/outputs/apk/release/app-release.apk ViNext-Tactile-Core-release.apk
+          cp android/plugin/build/outputs/apk/release/plugin-release.apk ViNext-Tactile-GuardPlugin-release.apk
+          python3 scripts/verify_release_apks.py
+          cp android/app/src/main/assets/tactile_rules.{wasm,wasm.vnm1,slhdsa.pub} .
+      - name: Sign and verify APK VNVC certificates using the existing SLH-DSA implementation
+        shell: bash
         run: |
           set -euo pipefail
           make pq-tool
           SEED_HEX="$(openssl rand -hex 48)"
           echo "::add-mask::$SEED_HEX"
-          echo "ViNext-Tactile v2.1.0 commit=${{ github.sha }}" > /tmp/pq_proof.txt
-          ./native/bin/pq_sign_tool sign "$SEED_HEX" ViNext-Tactile-Core-release.apk /tmp/pq_proof.txt ViNext-Tactile-Core-release.apk.vnvc ViNext-Tactile-v2.1.slhdsa.pub
-          ./native/bin/pq_sign_tool sign "$SEED_HEX" ViNext-Tactile-GuardPlugin-release.apk /tmp/pq_proof.txt ViNext-Tactile-GuardPlugin-release.apk.vnvc /tmp/pq_plugin.pub
-          PK_HEX="$(tr -d '[:space:]' < ViNext-Tactile-v2.1.slhdsa.pub)"
-          ./native/bin/pq_sign_tool verify "$PK_HEX" ViNext-Tactile-Core-release.apk ViNext-Tactile-Core-release.apk.vnvc
-          ./native/bin/pq_sign_tool verify "$PK_HEX" ViNext-Tactile-GuardPlugin-release.apk ViNext-Tactile-GuardPlugin-release.apk.vnvc
-          python3 scripts/compile_vn_wasm.py \
-            --out tactile_rules.wasm \
-            --sign-vnm1 tactile_rules.wasm.vnm1 \
-            --out-pub tactile_rules.slhdsa.pub \
-            --pq-tool ./native/bin/pq_sign_tool \
-            --seed-hex "$SEED_HEX" \
-            --rules-version 211
-          cp tactile_rules.wasm tactile_rules.wasm.vnm1 tactile_rules.slhdsa.pub android/app/src/main/assets/
-          rm -f /tmp/pq_proof.txt /tmp/pq_plugin.pub
-
-      - name: Publish Core + GuardPlugin APKs, VNVC Certs & Hot-Swap Wasm to GitHub Releases (tag latest)
-        uses: softprops/action-gh-release@v2
+          printf 'ViNext-Tactile v2.2.0 commit=%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/pq-proof.txt"
+          native/bin/pq_sign_tool sign "$SEED_HEX" ViNext-Tactile-Core-release.apk "$RUNNER_TEMP/pq-proof.txt" ViNext-Tactile-Core-release.apk.vnvc ViNext-Tactile-v2.2.slhdsa.pub
+          native/bin/pq_sign_tool sign "$SEED_HEX" ViNext-Tactile-GuardPlugin-release.apk "$RUNNER_TEMP/pq-proof.txt" ViNext-Tactile-GuardPlugin-release.apk.vnvc "$RUNNER_TEMP/plugin.pub"
+          PK_HEX="$(tr -d '[:space:]' < ViNext-Tactile-v2.2.slhdsa.pub)"
+          native/bin/pq_sign_tool verify "$PK_HEX" ViNext-Tactile-Core-release.apk ViNext-Tactile-Core-release.apk.vnvc
+          native/bin/pq_sign_tool verify "$PK_HEX" ViNext-Tactile-GuardPlugin-release.apk ViNext-Tactile-GuardPlugin-release.apk.vnvc
+      - name: Point latest tag at the tested main commit
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          if gh api "repos/$GH_REPO/git/ref/tags/latest" >/dev/null 2>&1; then
+            gh api --method PATCH "repos/$GH_REPO/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true
+          else
+            gh api --method POST "repos/$GH_REPO/git/refs" -f ref=refs/tags/latest -f sha="$GITHUB_SHA"
+          fi
+      - name: Publish Core + GuardPlugin + signed VNM1 to GitHub Releases latest
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: "ViNext Tactile v2.1.1 — Galaxy M51 Hotfix & Wasm Hot-Swap Release"
+          name: "ViNext Tactile v2.2.0 — M51 Mild-Heat Guard, ADPF & Auto-Eco"
           target_commitish: ${{ github.sha }}
           files: |
             ViNext-Tactile-Core-release.apk
             ViNext-Tactile-GuardPlugin-release.apk
             ViNext-Tactile-Core-release.apk.vnvc
             ViNext-Tactile-GuardPlugin-release.apk.vnvc
-            ViNext-Tactile-v2.1.slhdsa.pub
+            ViNext-Tactile-v2.2.slhdsa.pub
             tactile_rules.wasm
             tactile_rules.wasm.vnm1
             tactile_rules.slhdsa.pub
@@ -317,9 +251,13 @@ jobs:
           prerelease: false
           draft: false
           body: |
-            Bản phát hành chính thức **ViNext Tactile v2.1.1 (`versionCode = 5`)** — Hotfix Galaxy M51 (`RANKED_GAME` foreground detection + early `37.0°C` pre-heat tightening + Auto `Safe-Null 1ms` cooldown `18s` không chớp `33ms` trong trận).
+            **ViNext Tactile v2.2.0 (`versionCode = 6`)**
 
-            - **`ViNext-Tactile-Core-release.apk`** (`0` `BIND_ACCESSIBILITY_SERVICE`, 4 ABI, căn chỉnh 16 KB, lõi C11 `2496 B` / `~134 ns`, Wasm VM `~203 ns`).
-            - **`ViNext-Tactile-GuardPlugin-release.apk`** (`< 300 KB`, `0` native `.so`, `canRetrieveWindowContent="false"`).
-            - **Hot-Swap Wasm (`tactile_rules.wasm.vnm1`):** `309 B` WebAssembly 1.0 (`0 import`, 8 hợp đồng `@require/@ensure`), header `VNM1 48 B`, chữ ký hậu lượng tử `SLH-DSA-SHAKE-128f` (`SHA3-256` chuẩn NIST FIPS 202).
-            - **Commit:** `${{ github.sha }}`
+            - Màn ≤5 điểm: siết từ 35,8°C, khóa từ 36,2°C, nhả dưới 35,0°C; OEM giữ 37,0/38,5°C.
+            - Auto Safe-Null Tầng 1 1ms, cooldown 18s, không chớp 33ms khi tự bảo vệ.
+            - ADPF forecast 30s (API30+), Q10/Arrhenius tương đối, nhắc nghỉ 3 phút khi pin từ 39°C.
+            - Background Drain Guard >450mA ngoài game, Auto-Eco gỡ overlay/VSync; không tự kill app khác.
+            - Core không khai báo Accessibility; GuardPlugin không INTERNET/native .so, canRetrieveWindowContent=false, cùng chứng thư PKCS12.
+            - Wasm v220, 0 imports; assets trong APK được đối chiếu byte với VNM1 phát hành.
+            - Chỉ xuất bản sau C11, Robolectric và cả hai KVM API31/35 đều thành công; không chấp nhận skipped.
+            - Commit: `${{ github.sha }}`. Số đo và giới hạn: `docs/OMEGA_V2_2_0_AUDIT.md`.

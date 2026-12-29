@@ -5,9 +5,9 @@ import android.os.SystemClock
 import com.vinext.tactile.ui.PolarityInversionOverlay
 
 /**
- * Zero-Shizuku 3-Tier Bio-Capacitive Flush coordinator (v2.1.1 Galaxy M51 Hotfix):
+ * Zero-Shizuku 3-Tier Bio-Capacitive Flush coordinator (v2.2.0 profile-aware protection):
  *  - Manual flush: Tier 1 (Safe-Null 1ms Plugin) + Tier 2 (33ms OLED Polarity Inversion) + Rollback/MeZO.
- *  - Automatic in-game HeatGuard flush (>= 38.5°C during RANKED_GAME):
+ *  - Automatic in-game HeatGuard flush (>= 36.2°C (<=5pt) / 38.5°C (OEM), or ADPF >= .75):
  *      STRICTLY Tier 1 (Safe-Null 1ms at blind spot w-1, h/2) with 18s cooldown.
  *      NEVER flashes the 33ms black-white OLED overlay during ranked combat!
  */
@@ -16,7 +16,7 @@ object ZeroShizukuFlushCoordinator {
     const val AUTO_FLUSH_COOLDOWN_MS = 18_000L
 
     @Volatile
-    private var lastAutoFlushMs: Long = 0L
+    private var lastAutoFlushMs: Long? = null
 
     data class FlushOutcome(
         val usedSafeNullPlugin: Boolean,
@@ -27,11 +27,11 @@ object ZeroShizukuFlushCoordinator {
 
     /** Reset cooldown (for unit tests). */
     fun resetAutoCooldownForTest() {
-        lastAutoFlushMs = 0L
+        lastAutoFlushMs = null
     }
 
     /**
-     * Automatic HeatGuard flush invoked from TactileOverlayService when temp >= 38.5°C.
+     * Automatic profile/ADPF HeatGuard flush; Tier 1 ONLY in every context.
      * In RANKED_GAME mode, strictly suppresses Tier-2 33ms screen flash to protect combat visibility.
      */
     fun executeAutoSafeNullInGame(
@@ -41,7 +41,7 @@ object ZeroShizukuFlushCoordinator {
         onComplete: (FlushOutcome) -> Unit = {},
     ): Boolean {
         val last = lastAutoFlushMs
-        if (last != 0L && (nowMs - last) < AUTO_FLUSH_COOLDOWN_MS) {
+        if (last != null && (nowMs < last || nowMs - last < AUTO_FLUSH_COOLDOWN_MS)) {
             onComplete(
                 FlushOutcome(
                     usedSafeNullPlugin = false,
@@ -62,33 +62,20 @@ object ZeroShizukuFlushCoordinator {
             report.heightPx,
         )
 
-        // NEVER flash the 33ms black-white OLED overlay during RANKED_GAME combat!
-        if (isRankedGame) {
-            val summary = if (pluginSent) {
-                "Auto Safe-Null 1ms (không chớp 33ms khi Leo Rank)"
-            } else {
-                "Auto Rollback lõi C11 (không chớp 33ms khi Leo Rank)"
-            }
-            onComplete(FlushOutcome(pluginSent, flashedPolarity33ms = false, summary = summary))
-            return true
-        }
-
-        PolarityInversionOverlay.flash33ms(context) {
-            onComplete(
-                FlushOutcome(
-                    usedSafeNullPlugin = pluginSent,
-                    flashedPolarity33ms = true,
-                    summary = buildSummary(pluginSent, true, false),
-                ),
-            )
-        }
+        // All automatic thermal flushes are Tier 1 ONLY, including typing.
+        // A broadcast being sent is not proof that Android accepted the gesture.
+        val summary = if (pluginSent) {
+            if (isRankedGame) "Auto Safe-Null 1ms (không chớp 33ms khi Leo Rank)"
+            else "Auto Safe-Null 1ms (không chớp khi nhắn tin)"
+        } else "Auto Rollback C11 · Guard Plugin chưa sẵn sàng (không chớp)"
+        onComplete(FlushOutcome(pluginSent, flashedPolarity33ms = false, summary = summary))
         return true
     }
 
     fun execute(
         context: Context,
         manualTrigger: Boolean,
-        suppressFlashInGame: Boolean = false,
+        suppressFlashInGame: Boolean = isRankedGame(context),
         onComplete: (FlushOutcome) -> Unit = {},
     ) {
         val report = HardwareProfiler.scan(context)
@@ -107,7 +94,9 @@ object ZeroShizukuFlushCoordinator {
             report.heightPx,
         )
 
-        if (suppressFlashInGame) {
+        // A service's last polled mode may be stale after an app switch.
+        // Never allow an explicit false hint to override a newly detected game.
+        if (suppressFlashInGame || isRankedGame(context)) {
             val msg = buildSummary(pluginSent, false, false)
             onComplete(FlushOutcome(pluginSent, false, summary = msg))
             return
@@ -125,6 +114,17 @@ object ZeroShizukuFlushCoordinator {
                 onComplete(FlushOutcome(pluginSent, true, summary = msg))
             }
         }
+    }
+
+    private fun isRankedGame(context: Context): Boolean {
+        val cfg = TactileConfig(context)
+        return ContextModeSwitcher.resolve(
+            screenOn = true,
+            foregroundPackage = ForegroundGameMonitor.getForegroundPackage(context),
+            allowlist = cfg.autoActivatePackages,
+            userFeaturesMask = cfg.featuresMask,
+            context = context,
+        ).mode == ContextModeSwitcher.Mode.RANKED_GAME
     }
 
     private fun buildSummary(pluginSent: Boolean, flashed: Boolean, shizuku: Boolean): String {

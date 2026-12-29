@@ -35,7 +35,7 @@
                     android:background="@drawable/bg_pill_badge"
                     android:paddingHorizontal="14dp"
                     android:paddingVertical="4dp"
-                    android:text="v2.0 · 0-Root · Play Protect Clean"
+                    android:text="v2.2.0 · 0-Root · Profile HeatGuard"
                     android:textColor="@color/vt_on_primary_container"
                     android:textSize="12sp"
                     android:textStyle="bold" />
@@ -75,6 +75,23 @@
                     android:text="MeZO: β=0.0120 · τ=15.0ms · HeatGuard: Sẵn sàng"
                     android:textColor="@color/vt_primary"
                     android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/tv_notification_permission"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/notification_permission_missing"
+                    android:textColor="@color/vt_on_surface_variant"
+                    android:textSize="12sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_notification_permission"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/notification_permission_button"
+                    app:cornerRadius="12dp" />
 
                 <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/switch_master"

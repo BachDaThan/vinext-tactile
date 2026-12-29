@@ -35,10 +35,10 @@ class TouchRippleOverlayView @JvmOverloads constructor(
     @Volatile
     private var nextVsyncUs: Long = 0L
     private var vsyncRunning = false
-    private val framePeriodUs: Long = run {
-        val hz = runCatching { context.resources.displayMetrics.densityDpi }.getOrDefault(60)
-        if (hz >= 100) 8333L else 16667L
-    }
+    var renderingEnabled = true
+        private set
+    val isVsyncRunning: Boolean get() = vsyncRunning
+    private var framePeriodUs = 16667L
 
     private val outBuf = FloatArray(8)
     private val path = Path()
@@ -63,10 +63,8 @@ class TouchRippleOverlayView @JvmOverloads constructor(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        if (!vsyncRunning) {
-            vsyncRunning = true
-            Choreographer.getInstance().postFrameCallback(this)
-        }
+        framePeriodUs = (1_000_000f / (display?.refreshRate ?: 60f).coerceIn(30f, 240f)).toLong()
+        startVsyncIfNeeded()
     }
 
     override fun onDetachedFromWindow() {
@@ -75,7 +73,27 @@ class TouchRippleOverlayView @JvmOverloads constructor(
         super.onDetachedFromWindow()
     }
 
+    fun setRenderingEnabled(enabled: Boolean) {
+        renderingEnabled = enabled
+        setWillNotDraw(!enabled)
+        if (!enabled) {
+            vsyncRunning = false
+            Choreographer.getInstance().removeFrameCallback(this)
+            count = 0
+            predX = -1f
+            predY = -1f
+        } else startVsyncIfNeeded()
+    }
+
+    private fun startVsyncIfNeeded() {
+        if (renderingEnabled && isAttachedToWindow && !vsyncRunning) {
+            vsyncRunning = true
+            Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+
     override fun doFrame(frameTimeNanos: Long) {
+        if (!renderingEnabled || !vsyncRunning) return
         nextVsyncUs = (frameTimeNanos / 1000L) + framePeriodUs
         if (vsyncRunning) {
             Choreographer.getInstance().postFrameCallback(this)
@@ -83,7 +101,14 @@ class TouchRippleOverlayView @JvmOverloads constructor(
     }
 
     fun recordMotionEvent(event: MotionEvent) {
-        predictor?.record(event)
+        if (!renderingEnabled) return
+        try {
+            predictor?.record(event)
+        } catch (_: RuntimeException) {
+            // Optional predictor: the native filter still processes the event.
+        } catch (_: LinkageError) {
+            // OEM lacks the platform predictor implementation.
+        }
         val tsUs = SystemClock.elapsedRealtimeNanos() / 1000L
         val action = when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> 0
@@ -110,7 +135,14 @@ class TouchRippleOverlayView @JvmOverloads constructor(
             predX = outBuf[4]
             predY = outBuf[5]
 
-            predictor?.predict()?.let { predicted ->
+            val platformPrediction = try {
+                predictor?.predict()
+            } catch (_: RuntimeException) {
+                null
+            } catch (_: LinkageError) {
+                null
+            }
+            platformPrediction?.let { predicted ->
                 predX = (predX + predicted.x) * 0.5f
                 predY = (predY + predicted.y) * 0.5f
                 predicted.recycle()
@@ -121,6 +153,7 @@ class TouchRippleOverlayView @JvmOverloads constructor(
     }
 
     override fun onDraw(canvas: Canvas) {
+        if (!renderingEnabled) return
         super.onDraw(canvas)
         val age = SystemClock.uptimeMillis() - lastTouchMs
         if (count < 2 || age > 900L) return

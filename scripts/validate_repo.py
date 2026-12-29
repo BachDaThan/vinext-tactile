@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static structural validator for ViNext Tactile v2.0 Split-Substrate."""
+"""Static structural validator for ViNext Tactile v2.2.0 Split-Substrate."""
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -78,14 +78,19 @@ def check_split_substrate():
     if not plugin_acc_cfg.is_file() or 'canRetrieveWindowContent="false"' not in plugin_acc_cfg.read_text(encoding="utf-8"):
         ERRORS.append("Plugin accessibility_service_config.xml must enforce canRetrieveWindowContent=\"false\"")
 
+    if 'android.permission.INTERNET' in pm_clean:
+        ERRORS.append("Plugin must not request INTERNET")
+    if list((ROOT / "android/plugin/src").rglob("*.so")) or list((ROOT / "android/plugin/src").rglob("*.c")):
+        ERRORS.append("Plugin must not contain native code/libraries")
+
     cg = core_gradle.read_text(encoding="utf-8")
     pg = plugin_gradle.read_text(encoding="utf-8")
-    if 'versionCode = 5' not in cg or 'versionName = "2.1.1"' not in cg:
-        ERRORS.append("Core build.gradle.kts must declare versionCode = 5 and versionName = \"2.1.1\"")
-    if 'versionCode = 5' not in pg or 'versionName = "2.1.1"' not in pg:
-        ERRORS.append("Plugin build.gradle.kts must declare versionCode = 5 and versionName = \"2.1.1\"")
+    if 'versionCode = 6' not in cg or 'versionName = "2.2.0"' not in cg:
+        ERRORS.append("Core build.gradle.kts must declare versionCode = 6 and versionName = \"2.2.0\"")
+    if 'versionCode = 6' not in pg or 'versionName = "2.2.0"' not in pg:
+        ERRORS.append("Plugin build.gradle.kts must declare versionCode = 6 and versionName = \"2.2.0\"")
 
-    print("  [substrate] Split-Substrate Play Protect invariants verified (Core=0 A11y, Plugin=canRetrieveWindowContent=false, signature IPC, v2.1.1/vc5)")
+    print("  [substrate] Split-Substrate Play Protect invariants verified (Core=0 A11y, Plugin=canRetrieveWindowContent=false, signature IPC, v2.2.0/vc6)")
 
 
 def check_anti_cheat():
@@ -130,6 +135,9 @@ def check_cmake_native_path():
 def check_required_docs():
     required = [
         "README.md",
+        "docs/OMEGA_V2_2_0_AUDIT.md",
+        "scripts/verify_rules_assets.py",
+        "scripts/check_test_results.py",
         "docs/ARCHITECTURE.md",
         "docs/SAFETY_AND_ANTICHEAT.md",
         "docs/HARDWARE_PROFILER.md",
@@ -154,10 +162,10 @@ def check_workflow_yaml():
     if not wf.is_file():
         return
     text = wf.read_text(encoding="utf-8")
-    for marker in ("KEYSTORE_BASE64", "softprops/action-gh-release@v2", "ViNext-Tactile-Core-release.apk", "ViNext-Tactile-GuardPlugin-release.apk", "pq_sign_tool"):
+    for marker in ("KEYSTORE_BASE64", "softprops/action-gh-release@v2", "ViNext-Tactile-Core-release.apk", "ViNext-Tactile-GuardPlugin-release.apk", "pq_sign_tool", "reactivecircus/android-emulator-runner@v2", "check_test_results.py", "220"):
         if marker not in text:
             ERRORS.append(f"Missing workflow marker '{marker}' in android.yml")
-    print("  [yaml] Verified v2.0 Split-Substrate + PQ workflow markers")
+    print("  [yaml] Verified v2.2.0 Split-Substrate + PQ workflow markers")
 
 
 def main():

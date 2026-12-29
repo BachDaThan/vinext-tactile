@@ -9,7 +9,7 @@ extern "C" {
 }
 
 /* Single static L1-cache-resident engine instance: ZERO malloc on hot path.
- * Size is compile-time asserted <= 8192 bytes (currently 2496 bytes). */
+ * Size is compile-time asserted <= 8192 bytes (bounded by VT_MAX_STATE_BYTES). */
 static vt_engine_t g_engine;
 static vt_wasm_hotswap_t g_wasm_hs;
 static bool g_initialized = false;
@@ -52,6 +52,7 @@ Java_com_vinext_tactile_core_NativeTactileEngine_nativeInit(
         cfg.fifo_capacity_b = static_cast<uint16_t>(fifoBytes);
     }
     vt_engine_init(&g_engine, &cfg);
+    if (!g_initialized) vt_wasm_hotswap_init(&g_wasm_hs);
     g_initialized = true;
 }
 
@@ -148,15 +149,17 @@ Java_com_vinext_tactile_core_NativeTactileEngine_nativeUpdateThermal(
     jlong nowUs,
     jfloat batteryTempC,
     jfloat currentMa,
-    jboolean charging
+    jboolean charging,
+    jfloat thermalHeadroom
 ) {
     ensure_init();
-    vt_engine_update_thermal(
+    vt_engine_update_thermal_adpf(
         &g_engine,
         (nowUs >= 0) ? static_cast<uint64_t>(nowUs) : 0ULL,
         static_cast<float>(batteryTempC),
         static_cast<float>(currentMa),
-        charging == JNI_TRUE
+        charging == JNI_TRUE,
+        static_cast<float>(thermalHeadroom)
     );
 }
 
@@ -282,7 +285,7 @@ Java_com_vinext_tactile_core_NativeTactileEngine_nativeVerifyVnvcCert(
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
-/* Fill caller-reused float[19] telemetry snapshot (zero allocations) */
+/* Fill caller-reused float[24] telemetry snapshot (zero allocations) */
 extern "C" JNIEXPORT void JNICALL
 Java_com_vinext_tactile_core_NativeTactileEngine_nativeGetTelemetry(
     JNIEnv *env,
@@ -290,12 +293,12 @@ Java_com_vinext_tactile_core_NativeTactileEngine_nativeGetTelemetry(
     jfloatArray outTelemetry
 ) {
     ensure_init();
-    if (outTelemetry == nullptr || env->GetArrayLength(outTelemetry) < 19) {
+    if (outTelemetry == nullptr || env->GetArrayLength(outTelemetry) < 24) {
         return;
     }
     vt_telemetry_t tel;
     vt_engine_get_telemetry(&g_engine, &tel);
-    jfloat buf[19];
+    jfloat buf[24];
     buf[0]  = static_cast<jfloat>(tel.total_events);
     buf[1]  = static_cast<jfloat>(tel.passed_events);
     buf[2]  = static_cast<jfloat>(tel.dropped_duplicates);
@@ -321,7 +324,12 @@ Java_com_vinext_tactile_core_NativeTactileEngine_nativeGetTelemetry(
     buf[16] = tel.tuned_beta;
     buf[17] = tel.tuned_tau_ms;
     buf[18] = static_cast<jfloat>(VT_ENGINE_ABI_VERSION);
-    env->SetFloatArrayRegion(outTelemetry, 0, 19, buf);
+    buf[19] = tel.thermal_headroom;
+    buf[20] = tel.battery_aging_factor;
+    buf[21] = tel.preheat_tighten;
+    buf[22] = static_cast<jfloat>(tel.predictive_active);
+    buf[23] = static_cast<jfloat>(tel.headroom_valid);
+    env->SetFloatArrayRegion(outTelemetry, 0, 24, buf);
 }
 
 /* v2.1.0: Atomic double-buffered Hot-Swap of PQ-signed VNM1 WebAssembly ruleset */
@@ -383,4 +391,14 @@ Java_com_vinext_tactile_core_NativeTactileEngine_nativeGetWasmTelemetry(
     }
     buf[5] = static_cast<jlong>(hp);
     env->SetLongArrayRegion(out6, 0, 6, buf);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_vinext_tactile_core_NativeTactileEngine_nativeEvalWasmDischarge(
+    JNIEnv *, jobject, jfloat noise, jfloat tempC, jboolean pickup, jint maxPointers
+) {
+    ensure_init();
+    return vt_wasm_eval_should_discharge(&g_wasm_hs, static_cast<float>(noise),
+        static_cast<float>(tempC), pickup == JNI_TRUE ? 1 : 0,
+        static_cast<int32_t>(maxPointers), 0) ? JNI_TRUE : JNI_FALSE;
 }

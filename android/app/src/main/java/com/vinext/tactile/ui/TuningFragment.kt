@@ -14,6 +14,7 @@ import android.widget.Toast
 import androidx.fragment.app.Fragment
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.materialswitch.MaterialSwitch
+import com.vinext.tactile.BuildConfig
 import com.vinext.tactile.R
 import com.vinext.tactile.ViNextTactileApp
 import com.vinext.tactile.core.ForegroundGameMonitor
@@ -191,7 +192,7 @@ class TuningFragment : Fragment() {
         val r = HardwareProfiler.scan(ctx, cfg.detectedMaxPointers)
 
         tvHwReport.text = buildString {
-            appendLine("ViNext Tactile v2.0.0 (ABI 2)")
+            appendLine("ViNext Tactile v${BuildConfig.VERSION_NAME} (ABI 2)")
             appendLine("Android SDK: API ${r.sdkInt} (hỗ trợ 26–36)")
             appendLine("Màn hình: ${r.widthPx}×${r.heightPx} @ ${r.refreshHz.toInt()}Hz")
             appendLine("Đa điểm chạm: ${r.maxPointers} điểm (FIFO ước tính ${r.estimatedFifoBytes} B)")
@@ -212,7 +213,7 @@ class TuningFragment : Fragment() {
         btnBattery.text = "${if (ignoringBat) "✓ " else ""}${getString(R.string.perm_battery)}"
 
         tvShizukuStatus.text = when {
-            hasPlugin -> "Zero-Shizuku 3 tầng: Safe-Null 1ms (Plugin) + Đảo cực OLED 33ms + HeatGuard 38.5°C/36.5°C"
+            hasPlugin -> "Zero-Shizuku 3 tầng: Safe-Null 1ms (Plugin) + Đảo cực OLED 33ms + HeatGuard ≤5 điểm: 35,8/36,2/<35°C; OEM: 37/38,5/<36,5°C"
             ShizukuDisplayBridge.hasShizukuPermission() -> "Đang có Shizuku UID 2000 (tùy chọn phụ) + Đảo cực OLED 33ms"
             else -> "Zero-Shizuku: Đang chạy Đảo cực OLED 33ms + Rollback C11 (cài Guard Plugin để mở khóa Safe-Null 1ms)"
         }

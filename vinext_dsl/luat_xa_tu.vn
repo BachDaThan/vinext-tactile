@@ -1,25 +1,28 @@
-// ViNext Tactile v2.1.1 — Luật xả tụ sinh học tự động viết bằng ngôn ngữ ViNext (.vn)
-// Hotfix Galaxy M51: tự động kích hoạt Safe-Null Flush 1ms khi nhiệt >= 38.5°C trong trận
+// ViNext Tactile v2.2.0 — Chỉ đề xuất Safe-Null Tầng 1, 1ms; Android giữ cooldown 18s.
+// Không thể tạo chớp màn hình từ Wasm (0 imports). Khóa nhả nằm trong C11/Kotlin.
 // @require noise_score >= 0.0 && noise_score <= 10.0
 // @require ic_temp >= 0.0 && ic_temp <= 85.0
 // @require pickup_flag >= 0 && pickup_flag <= 1
+// @require max_pts >= 1 && max_pts <= 20
 // @ensure ket_qua == 0 || ket_qua == 1
 
-hàm co_nen_xa_tu(noise_score: f32, ic_temp: f32, pickup_flag: i32) -> i32 {
+hàm co_nen_xa_tu(noise_score: f32, ic_temp: f32, pickup_flag: i32, max_pts: i32) -> i32 {
     biến kich_hoat = 0;
+    biến nguong_som = 37.0;
+    biến nguong_khoa = 38.5;
+    nếu (max_pts <= 5) {
+        nguong_som = 35.8;
+        nguong_khoa = 36.2;
+    }
 
-    // Ưu tiên xả tụ ngay khi vừa nhấc máy khỏi bàn sau giai đoạn AFK
     nếu (pickup_flag == 1) {
         kich_hoat = 1;
     } ngược_lại {
-        // Quá nhiệt HeatGuard >= 38.5°C -> kích hoạt Safe-Null Flush 1ms nhạy hơn
-        nếu (ic_temp >= 38.5) {
-            nếu (noise_score >= 0.45) {
-                kich_hoat = 1;
-            }
+        // Tới mốc khóa phải chủ động đề xuất, không chờ bão nhiễu xuất hiện.
+        nếu (ic_temp >= nguong_khoa) {
+            kich_hoat = 1;
         } ngược_lại {
-            // Pre-heat >= 37.0°C -> xả tụ chủ động khi xung nhiễu dâng cao
-            nếu (ic_temp >= 37.0) {
+            nếu (ic_temp >= nguong_som) {
                 nếu (noise_score >= 0.72) {
                     kich_hoat = 1;
                 }
@@ -30,6 +33,5 @@ hàm co_nen_xa_tu(noise_score: f32, ic_temp: f32, pickup_flag: i32) -> i32 {
             }
         }
     }
-
     trả_về kich_hoat;
 }

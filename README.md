@@ -1,80 +1,84 @@
-<p align="center">
-  <img src="logo.svg" width="112" height="112" alt="ViNext Tactile Logo" />
-</p>
+# ViNext Tactile v2.2.0
 
-<h1 align="center">ViNext Tactile v2.1.0</h1>
+<p align="center"><img src="logo.svg" width="120" alt="ViNext Tactile" /></p>
 
-<p align="center">
-  <strong>Lá chắn cảm ứng Zero-Root · Split-Substrate sạch Play Protect · Lõi ngôn ngữ tiếng Việt ViNext (.vn → WebAssembly 1.0 0-libc Hot-Swap) · Xác thực hậu lượng tử SLH-DSA-SHAKE-128f</strong>
-</p>
+Ứng dụng Android 8+ / API 26+ · MIT · `versionName = 2.2.0`, `versionCode = 6` cho cả Core và GuardPlugin.
 
-<p align="center">
-  <a href="https://github.com/BachDaThan/vinext-tactile/releases/latest">
-    <img src="https://img.shields.io/badge/Tải%20APK-v2.0.0%20Core%20%2B%20GuardPlugin-0EA5E9?style=for-the-badge&logo=android" alt="Download Release APKs" />
-  </a>
-  <img src="https://img.shields.io/badge/Android-8.0–16%20(API%2026–36)-10B981?style=for-the-badge" alt="Android 8.0-16" />
-  <img src="https://img.shields.io/badge/License-MIT-6366F1?style=for-the-badge" alt="MIT License" />
-</p>
+> **Trạng thái nghiệm thu:** xem [checks của PR#5](https://github.com/BachDaThan/vinext-tactile/pull/5/checks) và comment kết quả vòng sửa focus. Run xanh `be39de5` là mốc lịch sử, không thay thế kiểm tra của PR head mới. Chỉ xem xét Merge khi mọi gate bắt buộc của head đều PASS; agent chưa merge main/publish APK hay kiểm thử M51 vật lý.
 
----
+## Bản nâng cấp 2.2.0
 
-## Nâng cấp Giai đoạn 3 — `ViNext Tactile v2.1.0` (`versionCode = 4`)
+| Bảo vệ nhiệt | Màn ≤5 điểm chạm / FIFO 320 B | Màn OEM 10 điểm |
+|---|---|---|
+| Bắt đầu siết lọc | **35,8°C** | 37,0°C |
+| Khóa HeatGuard | **36,2°C** | 38,5°C |
+| Nhả khóa | **<35,0°C** | <36,5°C |
+| Tự xả nhiệt | Yêu cầu **Safe-Null Tầng 1, 1ms**, cooldown **18s** | Cùng chính sách |
 
-6. **Ngôn ngữ tiếng Việt `ViNext` (`.vn`) → WebAssembly 1.0 `0-libc` Hot-Swap Micro-Kernel**
-   - `vinext_dsl/bo_loc_cam_ung.vn` & `vinext_dsl/luat_xa_tu.vn`: viết quy tắc cảm ứng & luật xả tụ bằng tiếng Việt chuẩn `ViNext` kèm 8 hợp đồng `@require` / `@ensure`.
-   - `scripts/compile_vn_wasm.py`: biên dịch thuần Python stdlib sang **`tactile_rules.wasm` (`309 B`, `0 import`, `3 export`)**, đóng gói header **`VNM1 48 B`** + chữ ký hậu lượng tử **`SLH-DSA-SHAKE-128f`** (`tactile_rules.wasm.vnm1`, `17,519 B`).
-   - `native/src/vt_wasm_vm.c`: máy ảo WebAssembly 1.0 `0-libc` C11 thuần (**`0 malloc`**, **`0 stdlib.h`**), giới hạn **`Instruction Fuel Guard = 512 bước`**, nạp nóng nguyên tử **2 vùng đệm (`slots[2]`) + atomic reader refcount (`BS-9`: 50,000 reads / 3,364 swaps, `0` lỗi)**.
-   - **`ContextModeSwitcher.kt`**: tự chuyển đổi 3 ngữ cảnh (*Leo Rank* / *Lướt Web - Đọc Truyện* / *Ngủ Đông `SCREEN_OFF` 0% CPU*).
-   - **`OtaUpdateManager.kt`**: tải & nạp nóng `tactile_rules.wasm.vnm1` từ GitHub Releases mà không cần cài lại APK.
+- **ADPF (API 30+):** `getThermalHeadroom(30)` cách ít nhất 10 giây; `>=0,75` siết và đề xuất Safe-Null đón đầu. NaN/ngoại lệ/không hỗ trợ → bảo vệ bằng nhiệt độ. C11 loại dự báo quá hạn 20 giây khi xử lý sự kiện. Đây là tỷ lệ dự báo của OS, không phải phép đo độ dốc °C/s.
+- **Pin:** ước lượng Q10/Arrhenius tương đối `2^((T-25)/10)` ở đường telemetry, không ở hot path; pin từ 39°C nhắc nghỉ tản nhiệt 3 phút bằng một nhịp rung nhẹ, kèm thông báo nếu được phép. Dashboard có kiểm tra/cấp quyền `POST_NOTIFICATIONS`.
+- **Background Drain Guard / Auto-Eco:** khi không sạc, ngoài `RANKED_GAME`, dòng tiêu thụ `>450mA` gỡ overlay tia sáng và dừng VSync; nhả ở `<=350mA`. Poll 10s khi Eco/chưa nóng, vẫn 2,5s khi preheat/ADPF/HeatGuard, 15s khi màn tắt. Không tự kill ứng dụng khác và không ghi đè tùy chọn hiệu ứng của người dùng.
+- **Wasm v220:** hai tệp `.vn` biên dịch thành WebAssembly 1.0 **403 B**, **0 imports**, 3 exports, 9 chú thích hợp đồng; capsule VNM1 **17.613 B**, ký/xác minh bằng triển khai SLH-DSA-SHAKE-128f sẵn có. Đối chiếu byte DSL ↔ assets ↔ APK trong CI.
 
----
+## Kiến trúc được bảo toàn
 
-## Tổng quan nền tảng v2.0.0 (được bảo toàn 100%)
+- **Core:** `com.vinext.tactile`, không khai báo `BIND_ACCESSIBILITY_SERVICE`, C11/NDK 4 ABI, 16 KB page alignment.
+- **GuardPlugin:** `com.vinext.tactile.plugin`, `canRetrieveWindowContent="false"`, không INTERNET, không native `.so`. CI kiểm tra APK release `<300.000 B` và chứng thư khớp Core.
+- IPC `SUBSTRATE_BRIDGE` chỉ mức `signature`; hai APK dùng **cùng khóa PKCS12 ổn định**, JDK 17, `storePassword == keyPassword`.
+- Zero-Shizuku mặc định: Tầng 1 gesture Safe-Null 1ms → Tầng 2 overlay 33ms khi xả thủ công ngoài game → Tầng 3 siết HeatGuard. **Mọi xả nhiệt tự động chỉ Tầng 1, không chớp 33ms**, kể cả nhắn tin. Shizuku vẫn là tùy chọn phụ.
+- Không cấp phát động trong `native/src/*.c`; watchdog 200ms, vùng status/navigation bất khả xâm phạm và Vol+/Vol− giữ 1,5s được giữ lại.
 
-1. **Split-Substrate (Play Protect Enhanced Fraud Protection Clean)**
-   - **`ViNext-Tactile-Core-release.apk`** (`com.vinext.tactile`): **KHÔNG chứa `BIND_ACCESSIBILITY_SERVICE`** — cài đặt và cập nhật OTA 1 chạm trơn tru. Chứa UI Material 3, lõi C11 `libvinext_tactile.so`, `HardwareProfiler`, App Picker tìm kiếm không dấu, `OtaUpdateChecker` hậu lượng tử, và overlay đảo cực 33ms.
-   - **`ViNext-Tactile-GuardPlugin-release.apk`** (`com.vinext.tactile.plugin`, `< 300 KB`, **0 native `.so`**): Tách riêng `TactileAccessibilityService` (`canRetrieveWindowContent="false"`) chỉ để xả tụ Safe-Null 1ms và nghe phím cứng khẩn cấp `Vol+ & Vol-` giữ 1.5s.
-   - Giao tiếp khóa cứng bằng `android:protectionLevel="signature"` (`com.vinext.tactile.permission.SUBSTRATE_BRIDGE`), cả 2 APK ký bởi **cùng 1 khóa PKCS12 JDK 17**.
+> **Giới hạn thực tế:** overlay không chạm không thể thay thế/chặn cảm ứng của ứng dụng khác trên Android không root. Safe-Null là yêu cầu gesture Android, không phải API xả điện tụ phần cứng. Các bài test kiểm chứng engine và luồng Android nhận sự kiện, không chứng minh khả năng sửa màn hình vật lý, hạ máy về 32–34°C, hoặc không bao giờ bị OEM kill.
 
-2. **Xả tụ sinh học 3 tầng Zero-Shizuku**
-   - **Tầng 1 (Safe-Null Kernel InputDispatcher Flush):** qua Guard Plugin `dispatchGesture()` tại điểm mù hình học `(width - 1, height / 2)`, `0px`, `1ms`.
-   - **Tầng 2 (33ms OLED Polarity Inversion):** overlay không chạm chớp `#000000` (16ms) → `#FFFFFF` (17ms) trung hòa điện tích bề mặt.
-   - **Tầng 3 (HeatGuard Hysteresis):** bật siết nhiệt & đề xuất xả tụ khi `≥ 38.5°C`, chỉ nhả khi `< 36.5°C` (triệt dao động bang-bang).
-   - *Shizuku được giữ thuần túy là tùy chọn phụ nếu người dùng đã cấp quyền.*
+## Build / test cục bộ
 
-3. **Lõi C11 Chrono-Phase v2.0 (`-std=c11 -O3 -Wall -Wextra -Werror`)**
-   - **Kích thước thực đo (sandbox):** `sizeof(vt_engine_t) = 2496 bytes` (chỉ **30.5%** ngân sách `8192 B` L1 cache).
-   - **Độ trễ thực đo (200,000 events):** **`147.2 ns/event`** (`0.147 µs/event`).
-   - **0 malloc / 0 free / 0 mmap** trên toàn bộ `native/src/*.c` (gồm cả `vt_pq_verify.c`).
-   - Mới trong v2.0: `Choreographer` VSync-locked extrapolation, `Kinematic Ghost-Mirror Disentangler`, `On-Device O(1) MeZO Micro-Tuner` (`β`, `τ_ms`), `HeatGuard Hysteresis`, và cổng FFI đơn nhất (`vt_engine_process_touch_vsync`).
+Cần GCC/Clang với C++17, Make, Python 3, Node 22. Cho Android: **JDK 17**, **Gradle 8.11.1**, SDK 36/build-tools 36.0.0, NDK 27.0.12077973, CMake 3.22.1, `ANDROID_HOME` trỏ đúng SDK.
 
-4. **App Picker & tìm kiếm tiếng Việt tức thì (`fold()`)**
-   - Nút **`+ Thêm ứng dụng`** mở hộp thoại Material 3 hiển thị app người dùng cài (icon, tên, packageName), hỗ trợ tìm không dấu (`đ -> d`, bỏ dấu kết hợp, chữ thường) `< 1 ms`.
+```sh
+make check
+```
 
-5. **Xác thực OTA hậu lượng tử (`SLH-DSA-SHAKE-128f` + `VNVC 48B`)**
-   - `native/src/vt_pq_verify.c` kế thừa FIPS 202 (`SHA3-256`, `SHAKE256`) & FIPS 205 `SLH-DSA-SHAKE-128f` constant-time (`0 div/idiv`, `0 malloc` nhờ streaming Keccak absorb/squeeze) từ `BachDaThan/ViNext`.
+Lệnh này chạy `make validate && make test`, build APK debug Core/Plugin và Robolectric. Thiếu toolchain sẽ **thất bại rõ ràng**, không tính Android là pass. Chỉ chạy phần portable:
 
----
+```sh
+make validate && make test
+```
 
-## Số liệu kiểm chứng thực tế (Phân tách trung thực)
+Với emulator Android API 31+ đã boot, có `/dev/kvm`, adb và SDK:
 
-### A. Chạy trực tiếp trong Sandbox (Linux x86_64 GCC, `make test && make validate`)
-- `sizeof(vt_engine_t) = 2496 B` (`<= 8192 B`), `avg latency = 147.2 ns/event` (`0.147 µs/event`).
-- `twin-5pt`: `real_blocked=0.00%`, `dup_rejected=99.8%`.
-- `twin-crack`: `ghost_100hz_rejected=99.8%`, `real_blocked=0.00%`.
-- `twin-120hz`: `wet_palm_rejected=100.0%`, `real_blocked=0.00%`.
-- `BS-1` (50cps + 100Hz @ 41°C): `storm_dropped=99/100`, `real_blocked=0/34`, `ic=38.2°C`.
-- `test_pq_ota`: Chứng thư `VNVC 48B` + `SLH-DSA-SHAKE-128f` (`17,170 B`) xác thực & chặn giả mạo fail-closed OK.
+```sh
+make test-kvm
+```
 
-### B. Chạy trên GitHub Actions CI (`ubuntu-latest` Android SDK 36 + NDK 27 + KVM Emulator)
-- **Tier 1:** `make test` + `python3 scripts/validate_repo.py`.
-- **Tier 2:** Robolectric API 26/30/34/35 (`:app:testDebugUnitTest` + `:plugin:assembleDebug`).
-- **Tier 3:** Máy ảo KVM thật API 34 (`:app:connectedDebugAndroidTest`, `:app:installDebug :plugin:installDebug`, `uinput_touch_injector.sh`).
-- **Release:** Build & ký chung PKCS12 JDK 17 cho cả `ViNext-Tactile-Core-release.apk` (4 ABI, 16 KB align) và `ViNext-Tactile-GuardPlugin-release.apk` (`< 300 KB`, 0 `.so`), kiểm khớp SHA-256 cert, sinh & kiểm chứng `.vnvc` bằng `pq_sign_tool`, đăng lên GitHub Releases tag `latest`.
+## Kiểm chứng ba tầng và phát hành
 
----
+1. **C11:** Digital Twin, BS-1..11 (BS-8/9 ở Wasm suite), ADPF/NaN/expiry, Q10, FIFO, watchdog/chord, zero-allocation; thực thi DSL bằng cả C VM và WebAssembly của Node.
+2. **Robolectric:** kịch bản mới chạy **API 26, 30, 31, 35**, mô phỏng HAL Android nhưng thực thi reader/controller/service/Canvas/notification thật. XML gate từ chối test lỗi, thiếu hoặc `skipped`.
+3. **KVM CI:** Android **API 31 và 35**, `reactivecircus/android-emulator-runner@v2`; bơm sensor `36.4/39.2`, đồng thời bơm nhiệt pin bằng `dumpsys battery` (sensor nhiệt môi trường không phải nhiệt pin); JNI + Wasm v220 + `MotionEvent` qua cửa sổ Activity, foreground survival trong thời gian kịch bản.
 
-## Tài liệu chi tiết
-- [Kiến trúc hệ thống & Split-Substrate v2.0](docs/ARCHITECTURE.md)
-- [An toàn, Play Protect & Chống Anti-Cheat](docs/SAFETY_AND_ANTICHEAT.md)
-- [Hardware Profiler & Tinh chỉnh cảm ứng](docs/HARDWARE_PROFILER.md)
+Workflow chỉ publish cả **`ViNext-Tactile-Core-release.apk`**, **`ViNext-Tactile-GuardPlugin-release.apk`**, `.vnvc`, `.wasm`, `.vnm1`, public key lên Releases `latest` sau khi merge/push `main` và **cả ba tầng thành công**. Phải cấu hình sẵn `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`; `KEY_PASSWORD` nếu có phải trùng mật khẩu store. Không tự tạo khóa thay thế khi cấu hình sai.
+
+## Kết quả — không trộn Sandbox với CI
+
+Ba vòng sandbox sau nâng cấp: `make validate && make test` thành công; vòng cuối 6,932s, kể cả regression atomic ABI C11/C++17. Engine **2.536 B**, BS-11 **0/70 chặn nhầm** cho mỗi chế độ, Node Wasm **3.962 kiểm tra**, `hard_failures=0`, `skipped=0` cho những suite đã chạy. Số đo thời gian phụ thuộc máy; xem log/báo cáo kiểm toán.
+
+**Lịch sử trước bản sửa focus:** [run thủ công52324200935](https://github.com/BachDaThan/vinext-tactile/actions/runs/52324200935) trên `be39de5` SUCCESS (103/103, V22036/36, Release Audit, Tier1 và cả hai KVM). Tuy nhiên [lượt PR52327683148](https://github.com/BachDaThan/vinext-tactile/actions/runs/52327683148) trên `bdee5a4` sau đó **FAIL ở KVM35**: cửa sổ test không nhận focus trước OS injection. Tier1, Robolectric103/103, Release Audit và KVM31 của lượt PR vẫn PASS; không dùng run cũ để coi PR mới đã xanh.
+
+**Bản sửa focus:** fixture emulator lưu/khôi phục screen timeout và đánh thức/mở keyguard; test yêu cầu interactive/unlocked/resumed/attached/visible/focus thật trước injection. Regression chủ động sleep → wake, rồi vẫn bắt đủ22 SOURCE_TOUCHSCREEN samples qua InputDispatcher tới View và JNI. KEEP_SCREEN_ON chỉ gắn View test; không thêm wakelock/lockscreen bypass hay sửa app/Plugin/native production. Khi fail lưu trạng thái WindowManager/Power/Activity và log focus, không retry/skip để che lỗi.
+
+**Vòng cuối truy vết22 mẫu:** lượt [52411350177](https://github.com/BachDaThan/vinext-tactile/actions/runs/52411350177) trên `cff5a16` đã qua focus nhưng API35 chỉ tăng native counter19/22; các gate khác xanh, PR khi đó vẫn chưa đạt. `totalEvents` không đếm nhánh Zero-Drain trước screen-on nên chưa đủ kết luận InputDispatcher làm mất3 mẫu chỉ từ rect edge-to-edge. Bản sửa mới đợi service/native hoàn tất sleep→wake, chọn đường đi giữa vùng an toàn theo system bars/cutout/system+mandatory gesture insets với margin32dp, rồi gửi một mẫu mỗi frame và chờ receipt đúng timestamp/action/gesture cùng native delta=1. Log cả22 seq với raw/local XY, history và counter trước–sau; giữ toàn bộ22 OS injections và assertions, không gọi tắt JNI hay dùng callback khác bù mẫu thiếu.
+
+**Kết quả head cuối:** xem [PR#5/checks](https://github.com/BachDaThan/vinext-tactile/pull/5/checks) và mô tả/comment PR. Người dùng cấp phép đúng1 vòng mới cho đợt22-receipt/insets này, dùng một push để kích hoạt `pull_request/synchronize`; không dispatch/rerun/push thêm sau kết quả. Local `make validate && make test` PASS,14 report/annotation và11 release-parser regressions PASS không thay thế Android/KVM.
+
+**Blocker attach đã đóng:** không phải service chưa kích hoạt restore hoặc WindowManager shadow chỉ ghi danh sách. Test cũ coi một lần `idleFor(48ms)` là3 frame, trong khi poll có thể thêm View ở cuối lần idle và traversal cần frame tiếp theo. Test mới chờ từng pha qua tick16ms có giới hạn, giữ kiểm chứng registration/parent/attach/VSync và gỡ/detach khi bật Eco lại. Log cả4 API xác nhận registered=true/parent=ViewRootImpl/attached=false → sau1 tick attached=true/VSync=true → Eco bật lại unregister/detach/VSync=false, vẫn giữ tùy chọn người dùng. Không ép callback attach hay giảm số test/assertions.
+
+**Điều kiện bàn giao:** chỉ khi Tier1, Robolectric103/103 (V22036/36,0 lỗi/skip), Release Audit và cả hai KVM của head cần kiểm tra thực sự PASS. Job publish trên nhánh cố ý SKIPPED, không tính là production signing PASS; chưa merge/tag/publish hay đổi khóa ký. Các bản APK audit dùng identity CI tạm, không chứng minh khóa production.
+
+Chi tiết số đo, URL CI, trạng thái nghiệm thu và giới hạn trong [báo cáo bàn giao](docs/OMEGA_V2_2_0_AUDIT.md). Không có phép đo điện thoại M51 thật trong sandbox.
+
+## Tài liệu
+
+- [Kiểm toán v2.2.0: đối chiếu thuật toán, kết quả, tệp thay đổi, giới hạn](docs/OMEGA_V2_2_0_AUDIT.md)
+- [Kiến trúc Split-Substrate](docs/ARCHITECTURE.md)
+- [Hardware Profiler](docs/HARDWARE_PROFILER.md)
+- [An toàn và giới hạn nền tảng](docs/SAFETY_AND_ANTICHEAT.md)

@@ -15,6 +15,8 @@ class PluginStatusActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        @Suppress("DEPRECATION")
+        val version = packageManager.getPackageInfo(packageName, 0).versionName
         val active = TactileAccessibilityService.instance != null
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -22,7 +24,7 @@ class PluginStatusActivity : Activity() {
             setBackgroundColor(0xFF0B1120.toInt())
         }
         val title = TextView(this).apply {
-            text = "ViNext Tactile Guard Plugin v2.0"
+            text = "ViNext Tactile Guard Plugin v$version"
             textSize = 20f
             setTextColor(0xFFF1F5F9.toInt())
         }
