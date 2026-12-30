@@ -123,6 +123,13 @@ class StandaloneVpnGateRobolectricTest {
         store.save(settings)
         rejects { store.importJson("{\"version\":99}") }
         rejects { store.importJson(TargetStore.encode(settings).replace("com.example.target", "bad:package")) }
+        val unsafe = org.json.JSONObject(store.exportJson()).apply {
+            getJSONArray("targets").getJSONObject(0).put("target_type", ProtectedTarget.WEB)
+                .put("target_value", "intent://bypass")
+        }.toString()
+        assertEquals("intent://bypass", org.json.JSONObject(unsafe).getJSONArray("targets")
+            .getJSONObject(0).getString("target_value"))
+        rejects { store.importJson(unsafe) }
         assertEquals(settings, store.load())
     }
     @Test fun duplicateIdsOversizedBackupAndExcessiveApisAreRejected() {

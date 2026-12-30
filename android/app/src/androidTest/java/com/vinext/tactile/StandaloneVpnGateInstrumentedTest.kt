@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
+import android.view.InputDevice
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.View
 import android.widget.Button
@@ -40,6 +42,12 @@ class StandaloneVpnGateInstrumentedTest {
         while (!condition() && SystemClock.elapsedRealtime() < end) SystemClock.sleep(40L)
         assertTrue(message, condition())
     }
+    private fun backKey(action: Int, downTime: Long) = KeyEvent(
+        downTime, SystemClock.uptimeMillis(), action, KeyEvent.KEYCODE_BACK, 0, 0,
+        KeyCharacterMap.VIRTUAL_KEYBOARD, 0,
+        KeyEvent.FLAG_FROM_SYSTEM or KeyEvent.FLAG_VIRTUAL_HARD_KEY, InputDevice.SOURCE_KEYBOARD,
+    )
+
     private fun shell(command: String) = automation.executeShellCommand(command).use {
         android.os.ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().use { reader -> reader.readText() }
     }
@@ -115,8 +123,11 @@ class StandaloneVpnGateInstrumentedTest {
                 for (id in listOf(R.id.criterion_vpn, R.id.criterion_country, R.id.criterion_proxy, R.id.criterion_timezone, R.id.criterion_gps))
                     assertNotNull(activity.findViewById<TextView>(id))
             }
-            assertTrue(automation.injectInputEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK), true))
-            assertTrue(automation.injectInputEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK), true))
+            // The two-argument KeyEvent constructor leaves time/source unset; OS
+            // InputDispatcher rejects that stale event before it can reach the gate.
+            val downTime = SystemClock.uptimeMillis()
+            assertTrue("OS rejected a timestamped BACK DOWN", automation.injectInputEvent(backKey(KeyEvent.ACTION_DOWN, downTime), true))
+            assertTrue("OS rejected a timestamped BACK UP", automation.injectInputEvent(backKey(KeyEvent.ACTION_UP, downTime), true))
             instrumentation.waitForIdleSync()
             assertEquals(Lifecycle.State.RESUMED, scenario.state)
             scenario.onActivity { activity ->
@@ -172,10 +183,17 @@ class StandaloneVpnGateInstrumentedTest {
             try { runBlocking { SafJsonBackup.read(context, uri) } }
             catch (_: java.nio.charset.CharacterCodingException) { malformedUtf8 = true }
             assertTrue("Malformed UTF-8 must not be silently replaced", malformedUtf8)
+            // Android's JSON serializer escapes '/', unlike a plain-JVM serializer.
+            // Mutate the actual field rather than silently failing a string replace.
+            val unsafe = org.json.JSONObject(json).apply {
+                getJSONArray("targets").getJSONObject(0).put("target_value", "intent://bypass")
+            }.toString()
+            assertEquals("intent://bypass", org.json.JSONObject(unsafe).getJSONArray("targets")
+                .getJSONObject(0).getString("target_value"))
             var rejected = false
-            try { store.importJson(json.replace("https://muse.ai", "intent://bypass")) }
+            try { store.importJson(unsafe) }
             catch (_: IllegalArgumentException) { rejected = true }
-            assertTrue(rejected)
+            assertTrue("Unsafe imported target must be rejected", rejected)
             assertEquals(settings, store.load())
         } finally { file.delete() }
         val intent = TargetLauncher.gateIntent(context, target)

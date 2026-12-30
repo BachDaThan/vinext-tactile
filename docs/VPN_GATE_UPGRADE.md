@@ -59,7 +59,7 @@ Instrumentation cũ có5 methods:2 đường service/touch/notification bị ngh
 | Workflow/shell | YAML parse, job graph/Core-only/manual-release guard, shell syntax và `git diff --check` PASS cục bộ; không phải GitHub Actions run |
 | `make check` | Source/native/parser phases PASS, sau đó **exit2/BLOCKED** do `java` không có trong PATH và thiếu full Android toolchain; không tính bước Android là PASS |
 | Android build và release APK audit | **PASS trong CI đầu tiên**, run52779281017/commit1acdbf0: debug APK + minified release APK, compiled manifest/NSC/signature/4ABI/16KiB/assets; không phải tất cả tests PASS |
-| Robolectric/KVM | CI đầu tiên **FAIL**: unit tests chưa chạy vì lỗi compile fixture; KVM31/35 build/install thành công nhưng connected tests có assertion fail. Full toolchain vẫn không có cục bộ; phải xem kết quả trên đúng commit mới |
+| Robolectric/KVM | Run52863321504/commit0be47b6: **197/197 unit PASS**,0fail/skip; KVM31/35 mỗi API chạy8 tests,6PASS/2FAIL/0skip. Full toolchain không có cục bộ; phải xem kết quả KVM trên đúng commit mới |
 | API IP công khai / điện thoại M51 | **CHƯA KIỂM** live interoperability, routing/split-tunnel, actual launcher pin, SAF provider/OEM/lifecycle trên thiết bị thật |
 
 Tooling cô lập trong `.cache` chỉ phục vụ kiểm tra hạn chế: JRE17, Kotlin2.1; JUnit dựng từ upstream tagr4.13.2 (Version.java in `4.13.2-SNAPSHOT`), JSON-java tag20240303, genuine Hamcrest. Không đưa tooling/binary/log jar vào Git, không dựng Android mocks/stubs để giả APK pass. Các HTTP server là test fixtures qua socket thật, không phải gọi IP endpoints live.
@@ -79,6 +79,17 @@ Run [52779281017](https://github.com/BachDaThan/vinext-tactile/actions/runs/5277
 Thay HTTP fixture bằng HTTP/1.1 thật trên `java.net.ServerSocket` loopback (gồm Content-Length/chunked/redirect/rate-limit/đóng socket). Giữ nguyên10 HTTP tests và mọi assertion; không thêm network library, không mock HttpURLConnection. Biên dịch lại18 JVM tests với `-no-jdk`/API36 rồi thực chạy trên JRE17 đã PASS, nên không còn dựa vào JDK-only server APIs.
 
 Failure trap KVM nay luôn xuất exact JUnit inventory, tên test và bounded full stack ngay cả khi Gradle thoát lỗi; vẫn giữ exit code gốc. Thêm TestWatcher test-only ghi lỗi vào logcat và parser regression xác nhận failure không biến thành PASS. Chưa có kết quả KVM xanh cho các sửa này cho đến khi run mới hoàn tất.
+
+## Kết quả sau sửa compiler và hai fixture KVM
+
+Run [52863321504](https://github.com/BachDaThan/vinext-tactile/actions/runs/52863321504), commit`0be47b6`: Tier1 PASS; **197/197 unit executions PASS, hard_failures0/skipped0/inventory đúng**, Core release APK audit PASS. KVM31 và35 mỗi API thực chạy8 tests,6PASS/2FAIL/0skip; independent39.2°C replay chưa được chạy do gate khóa khi tests fail.
+
+JUnit stack nay xác định đúng hai assertion:
+
+1. `unverifiedShortcutStaysLockedEvenWithOverrideAndRealOsBack`, dòng118: chính `UiAutomation.injectInputEvent` trảfalse ở BACK DOWN. Constructor `KeyEvent(action, code)` không thiết lập timestamp/source, nên sự kiện bị OS từ chối trước khi tới Activity. Fixture đổi sang constructor đầy đủ, clock `uptimeMillis`, chung downTime cho cặp DOWN/UP, virtual keyboard và source keyboard. Vẫn assert cả hai lần inject thành công, Activity RESUMED/không finishing và confirm vẫn khóa; không thay bằng gọi callback trực tiếp hay bỏ OS input.
+2. `backupImportAndShortcutExtrasUseTheSameValidatedTargetOnDevice`, dòng178: `assertTrue(rejected)` fail vì `json.replace("https://muse.ai", ...)` không khớp JSON Android escape dấu`/`. Fixture nay dùng JSONObject sửa đúng field, xác nhận decoded field thực sự là`intent://bypass`, rồi vẫn đòi import bị từ chối và settings cũ nguyên vẹn. Robolectric case hiện hữu được tăng assertion tương ứng; không giảm inventory.
+
+Đây là sửa dữ liệu test, không đổi policy/production gate để lách assertion. Giữ197 unit và8 instrumentation/API; CI của commit kế tiếp mới là bằng chứng nghiệm thu các sửa fixture này.
 
 ## Nghiệm thu Android còn cần thực hiện
 
