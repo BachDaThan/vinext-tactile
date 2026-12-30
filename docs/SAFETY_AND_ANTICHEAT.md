@@ -1,31 +1,49 @@
-# An toàn và giới hạn nền tảng v2.2.0
+# Safety, privacy and scope — Core v2.3.0
 
-## Ranh giới ứng dụng
+## What this app does
 
-- Không root, không đọc/ghi bộ nhớ tiến trình khác, không sửa game, không syscall/hook bị cấm bởi kiểm tra tĩnh của repo.
-- Core không khai báo `BIND_ACCESSIBILITY_SERVICE`. GuardPlugin giữ `canRetrieveWindowContent=false`, không INTERNET, không native `.so`; CI kiểm tra APK release dưới 300.000 B.
-- `SUBSTRATE_BRIDGE` bắt buộc `protectionLevel=signature`; hai APK phải giữ cùng chứng thư. PKCS12 JDK17 yêu cầu mật khẩu store và key giống nhau. Cấu hình sai làm build/release thất bại, không tự xoay khóa.
-- Các ranh giới trên không phải chứng nhận Google Play Protect hay bảo đảm mọi hệ anti-cheat chấp nhận. Người dùng vẫn phải tuân thủ quy định của game/nền tảng.
+A user opens Core or a pinned shortcut. Core checks five point-in-time facts, then allows an explicit App/HTTPS destination launch according to a fail-closed policy. It neither creates a VPN nor modifies, injects into, monitors or controls the destination process.
 
-## Fail-open trong engine
+Core declares only INTERNET + ACCESS_NETWORK_STATE, two Activities, no services/receivers/providers. No Accessibility, IPC bridge, QUERY_ALL_PACKAGES, Usage Access, overlay, location permission, notifications, wakelocks or exemption from battery management. Transitive startup components are removed and must be checked again in the built APK. No `ptrace`, `LD_PRELOAD`, cross-process memory access or screen-content retrieval.
 
-- Watchdog chặn liên tục 200ms mở đường đi qua; phím Vol+/Vol− giữ 1,5s là lối thoát của Plugin/native.
-- Vùng status/navigation luôn đi qua không chỉnh sửa. UP/CANCEL không bị bộ lọc palm/LIF giữ lại.
-- SCREEN_OFF dừng touch path/ripple/VSync và IMU AFK; service vẫn có telemetry thưa 15s, không tuyên bố CPU toàn ứng dụng tuyệt đối bằng 0.
-- ADPF lỗi/NaN không được xem như nhiệt cao; dự báo hết hạn không giữ khóa nhiệt giả. HeatGuard chỉ nhả dưới ngưỡng tương ứng hồ sơ.
+It cannot promise not to be killed by One UI: it instead avoids relying on background survival. Leaving the gate invalidates approval. The destination is opened only by the explicit confirmation button, not by a broadcast/shortcut extra or background callback.
 
-## Hiển thị và cảnh báo
+## What the checks cannot prove
 
-Tự xả nhiệt chỉ Tầng 1 Safe-Null 1ms, cooldown 18s; không có overlay đảo cực 33ms trong đường auto kể cả nhắn tin. Xả thủ công/AFK vẫn bảo toàn các tầng cũ, với chặn flash khi nhận diện game. Không thể đảm bảo một gesture tại cạnh màn hình hoàn toàn vô tác động cho mọi ứng dụng: Android có thể hủy các gesture đang diễn ra.
+- An active VPN on Core does **not** establish that the destination App/browser is included in that VPN's split-tunnel rules. Set those rules yourself.
+- A destination can switch networks, use its own proxy/VPN, resolve another route, or remain open after the 60-second pre-flight result expires. The gate has no post-launch enforcement.
+- Geo-IP and proxy APIs may be incomplete, rate-limited, stale or dishonest. `proxy=false` means only what that provider returned, not an IP-cleanliness/anonymity certificate.
+- ip-api.com fallback is **unauthenticated HTTP** by request. An on-path party can read or modify that response. Only that exact hostname has a cleartext exception; this does not make its result trustworthy. TLS is never disabled for other endpoints.
+- The country allowlist is the requested configuration, not verified eligibility for Meta or any third-party product.
+- A stable Android VPN Network may change exit IP without an observable Network change. Current local facts and the 60-second TTL reduce stale approvals; they cannot eliminate routing races.
+- A public API accepting requests over Core's VPN is not a security proof for the destination URL or its content. The gate displays the actual target, including data from untrusted explicit Intents.
 
-Từ 39°C chỉ yêu cầu một xung rung nhẹ, nhắc cách nhau ít nhất 3 phút; notification riêng silent và tôn trọng quyền. Q10/Arrhenius là ước lượng tương đối, không thay thế hệ bảo vệ pin/nhiệt do Android/OEM quản lý. Gợi ý 32–34°C là mục tiêu nghỉ nguội, không phải nhiệt độ mà phần mềm có thể bảo đảm đạt được.
+## Non-overridable versus explicit exceptions
 
-## OTA và assets
+No IP evidence, disabled VPN, unsupported/VN country, forbidden timezone and detected `proxy=true` always block. Valid negative evidence stops fallback; the app never keeps asking until an API says PASS.
 
-Dùng định dạng VNM1/VNVC và triển khai SLH-DSA sẵn có, không thay thuật toán mật mã. Kiểm thử chức năng kiểm payload/signature hợp lệ và từ chối dữ liệu đã sửa; không tuyên bố đã có chứng nhận độc lập cho triển khai. Module v220 có 0 imports và fuel guard 512.
+Proxy missing/country-only → UNKNOWN. Only a user-set, current-screen **GPS/unknown-proxy** override may permit that uncertainty or a GPS/provider warning. It is visibly not clean, is not persisted/restored, and does not override a known proxy. This is an exception chosen by the user, not an automatic downgrade to PASS.
 
-Assets được ký và commit cùng public key; seed tạo bộ assets không được lưu trong repository hay báo cáo. Pipeline kiểm byte DSL biên dịch lại và xác minh chữ ký trước build, rồi so assets trong APK với capsule phát hành. Khóa ký Android production phải do người bảo trì lưu trữ/bảo vệ ổn định. Public key hoặc chứng thư tải cùng artifact không tự tạo ra nguồn tin cậy độc lập với kênh phát hành GitHub; không nên xem checksum/public key công bố cùng tệp là sự thay thế cho quản trị khóa tin cậy.
+## Data handling
 
-## Phạm vi kiểm chứng
+- Battery/temperature/display facts are read locally when the launcher opens; no continuous telemetry upload/polling.
+- Location-provider enablement is read without coordinates/location permission.
+- Scoped PackageManager queries return launchable Apps and generic browsers; no all-package enumeration or app-usage monitoring in the active UI.
+- IP providers necessarily learn Core's egress IP, request metadata and a generic User-Agent. Target App names/packages/URLs and the target list are not sent to them.
+- At most one IP worker, one current connection and bounded request bodies. Cancellation/disconnect on exit; a blocking OS DNS operation may outlast UI cancellation but cannot publish an obsolete result.
+- API diagnostics contain fixed labels/statuses, never raw bodies or token-bearing custom URLs.
+- JSON backups are **plaintext** and may contain names, destinations or API secrets. Export is explicit through SAF with a warning. Automatic backup/device transfer is excluded.
+- HTTPS-only custom API host validation rejects literal/local hostnames, but is **not** a DNS rebinding/private-address firewall. Only configure endpoints you trust.
+- Shortcuts keep a snapshot; removing an entry from settings is not revocation of an already pinned launcher shortcut. Remove it separately.
 
-C11 mô phỏng không phải bản sao điện vật lý được hiệu chuẩn. Robolectric mô phỏng Android HAL chứ không chạy lõi C qua ART. KVM chạy Android/JNI/OS input thật nhưng không đo được độ nóng/tụ điện/vibrator vật lý của M51. Service sống trong kịch bản không có nghĩa không bao giờ bị OEM kill. Kết quả chưa chạy hoặc skipped không được tính pass.
+## Legacy preservation, not a claim of an active repair service
+
+Native math/VM/capsule verification remains for regression and functional interoperability. The standalone launcher does not activate those native paths or fetch remote rules. Thermal overlay/automatic discharge, hardware-warning notification and companion execution are retired. Existing C11 zero-allocation/≤8192 B/watchdog200ms/chord1.5s regressions remain, not evidence of physical screen repair or device cooling.
+
+The archived Plugin remains opt-in and outside default Core CI. If still installed from v2.2, its Accessibility service is a separate installed app: disable/remove it yourself if no longer wanted. Core does not secretly disable another app or request privileged settings access.
+
+## Release/evidence discipline
+
+Source contracts, parser fixtures, JVM HTTP fixtures, Robolectric, emulator and physical-device observations are separate forms of evidence. No skipped/unrun Android test is counted as pass. Full Core APK/resource/R8/NSC and live endpoint behavior still require Android verification for this upgrade; no M51 physical result is claimed.
+
+Publication is manual opt-in on tested main with all CI gates passed and the pre-existing PKCS12 identity. CI test identities are disposable and never published. No new production key is generated if secrets are missing/wrong.

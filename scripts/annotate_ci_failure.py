@@ -17,7 +17,7 @@ def main():
     seen = set()
     emitted = 0
     touch_emitted = 0
-    pattern = re.compile(r"\[bench\]|\[wasm-bench\]|\[BS-11|hard_failures=|^\[v220-focus\] " if args.metrics else
+    pattern = re.compile(r"\[bench\]|\[wasm-bench\]|\[BS-11|hard_failures=|^\[v220-focus\] |^\[v230-gate\] " if args.metrics else
                          r"^e: |Caused by:|AssertionError|Exception:|Error:|FAILURE:| FAILED|error:|What went wrong|> .*(failed|Failed|Could not)")
     for name in args.logs:
         path = Path(name)

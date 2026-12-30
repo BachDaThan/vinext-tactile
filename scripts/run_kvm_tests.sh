@@ -56,15 +56,17 @@ adb shell settings put system screen_off_timeout 2147483647
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 echo "::notice::Emulator input fixture: screen timeout saved ($ORIGINAL_SCREEN_OFF_TIMEOUT); wake/unlock requested; instrumentation asserts actual readiness"
-gradle -p android :app:installDebug :plugin:installDebug :app:assembleDebugAndroidTest --no-daemon --stacktrace 2>&1 | tee build/reports/kvm-build.log
-echo "::notice::NDK/debug Core + GuardPlugin + instrumentation APKs built and installed"
+gradle -p android :app:installDebug :app:assembleDebugAndroidTest --no-daemon --stacktrace 2>&1 | tee build/reports/kvm-build.log
 SDK="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
-if [ "$SDK" -ge 33 ]; then adb shell pm grant com.vinext.tactile android.permission.POST_NOTIFICATIONS; fi
-adb shell appops set com.vinext.tactile SYSTEM_ALERT_WINDOW allow
-adb shell appops set com.vinext.tactile GET_USAGE_STATS allow
-adb shell settings put secure enabled_accessibility_services com.vinext.tactile.plugin/com.vinext.tactile.plugin.TactileAccessibilityService
-adb shell settings put secure accessibility_enabled 1
-
+if [ "$SDK" -lt 31 ]; then
+  echo "::error::The KVM execution matrix requires API31 or newer" >&2
+  exit 1
+fi
+if adb shell pm path com.vinext.tactile.plugin | grep -q '^package:'; then
+  echo "::error::Standalone test fixture must not have the legacy Plugin installed" >&2
+  exit 1
+fi
+# No appops grants, notifications, Usage Access, overlay or Accessibility enablement.
 emu_temperature() {
   local result
   result="$(adb emu sensor set temperature "$1")"
@@ -73,42 +75,34 @@ emu_temperature() {
     echo "::error::Emulator temperature sensor injection failed" >&2
     exit 1
   fi
-  echo "::notice::Emulator sensor accepted temperature=$1 (battery is injected separately)"
 }
 emu_temperature 36.4
 adb shell dumpsys battery unplug
+adb shell dumpsys battery set status 3
 adb shell dumpsys battery set temp 364
-# AGP 8.9.1 defaults to uninstalling the target AND test APKs when UTP finishes.
-# Retain both for the separate am-instrument replay and the OS-input scenario.
-# This changes cleanup only: no tests, permissions or assertions are bypassed.
 gradle -p android :app:connectedDebugAndroidTest \
   -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true \
   --no-daemon --stacktrace 2>&1 | tee build/reports/kvm-gradle.log
 adb logcat -d -v raw -s ViNextKvm:I '*:S' > build/reports/kvm-focus.log
 python3 scripts/annotate_ci_failure.py --metrics build/reports/kvm-focus.log
-python3 scripts/check_test_results.py 'android/app/build/outputs/androidTest-results/connected/**/TEST-*.xml' \
-  --require-class com.vinext.tactile.TactileInstrumentedTest --minimum-tests 5 \
-  --require-class-count com.vinext.tactile.TactileInstrumentedTest=5 \
-  --out build/reports/tier3.json
-for package in com.vinext.tactile com.vinext.tactile.test com.vinext.tactile.plugin; do
+python3 scripts/check_android_results.py --suite instrumented --out build/reports/tier3.json
+for package in com.vinext.tactile com.vinext.tactile.test; do
   if ! adb shell pm path "$package" | grep -q '^package:'; then
-    echo "::error::UTP cleanup removed $package; independent replay cannot execute" >&2
+    echo "::error::UTP removed $package; independent replay cannot execute" >&2
     exit 1
   fi
 done
 
-# Second OS hardware injection, with a real runner invocation, not just an adb log.
+# A second real OS battery injection checks the passive hardware card, NOT a retired service warning.
 emu_temperature 39.2
 adb shell dumpsys battery set temp 392
 adb shell am instrument -w -r \
-  -e class com.vinext.tactile.TactileInstrumentedTest#serviceWarnsAt39CWithoutRepeatedPulsesAndSurvivesBackground \
+  -e class com.vinext.tactile.StandaloneVpnGateInstrumentedTest#hardwareCardReadsOsBatteryAndStartsNoBackgroundComponents \
+  -e expected_temp 39.2 \
   com.vinext.tactile.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee build/reports/kvm-39c.log
 if ! grep -Eq '^OK \(1 test\)' build/reports/kvm-39c.log || \
    grep -Eq 'FAILURES|INSTRUMENTATION_FAILED|Process crashed|shortMsg=' build/reports/kvm-39c.log; then
-  echo "::error::39.2C instrumented hardware scenario failed or did not execute" >&2
+  echo "::error::39.2C hardware-card replay failed or did not execute" >&2
   exit 1
 fi
-echo "::notice::Independent 39.2C instrumentation replay: 1 test PASS, no skip"
-bash scripts/uinput_touch_injector.sh 2>&1 | tee build/reports/kvm-host.log
-python3 scripts/annotate_ci_failure.py --metrics build/reports/kvm-host.log
-echo "::notice::KVM API$SDK: 5-test suite + independent 39.2C test + actual OS input/foreground PID checks PASS; hard_failures=0 skipped=0"
+echo "::notice::KVM API$SDK: exact 8-test suite + independent 39.2C hardware-card test PASS; no Plugin/A11y/background service; hard_failures=0 skipped=0"

@@ -5,13 +5,19 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish standalone Core v2.3.0 from tested main with the existing signing key"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   tier1-native-digital-twin:
-    name: "Tier 1: C11 v2.2.0, BS-11, signed v220 Wasm"
+    name: "Tier 1: standalone contracts + retained C11/BS-11/v220 regressions"
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -19,7 +25,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Validate, zero-allocation, BS-1..11, Wasm and signature interoperability
+      - name: Source contracts, native/VM regressions, assets and CI parser tests
         shell: bash
         run: |
           set -euo pipefail
@@ -28,7 +34,7 @@ jobs:
           python3 scripts/annotate_ci_failure.py --metrics build/reports/tier1.log
           mkdir -p build/clang
           (cd build/clang && clang -std=c11 -O3 -Wall -Wextra -Werror -I../../native/include -c ../../native/src/*.c) 2>&1 | tee build/reports/clang.log
-          echo "::notice::All native/src/*.c also compile with Clang C11/O3/Wall/Wextra/Werror (host, not NDK)."
+          echo "::notice::Retained native sources also compile with host Clang C11/O3/Wall/Wextra/Werror; not an Android or physical-device measurement."
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -37,7 +43,7 @@ jobs:
           if-no-files-found: error
 
   tier2-robolectric:
-    name: "Tier 2: Robolectric API 26, 30, 31, 35 + PKCS12 JDK17"
+    name: "Tier 2: Core only — JVM HTTP + multi-SDK Robolectric + release APK audit"
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -51,33 +57,28 @@ jobs:
           gradle-version: "8.11.1"
       - name: Install SDK36, NDK27 and CMake
         run: bash scripts/setup_android_ci.sh
-      - name: Verify JDK17 PKCS12 password/alias failure handling
+      - name: Verify existing PKCS12 contract and error handling on JDK17
         run: bash scripts/test_keystore.sh
-      - name: Build both APKs and run real multi-SDK Android unit tests
+      - name: Build standalone Core and execute all unit tests
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p build/reports
-          timeout --signal=TERM --kill-after=30s 20m gradle -p android :app:assembleDebug :app:testDebugUnitTest :plugin:assembleDebug --no-daemon --stacktrace 2>&1 | tee build/reports/tier2.log
+          timeout --signal=TERM --kill-after=30s 20m gradle -p android :app:assembleDebug :app:testDebugUnitTest --no-daemon --stacktrace 2>&1 | tee build/reports/tier2.log
       - name: Annotate Android compile/test failures
         if: failure()
         run: python3 scripts/annotate_ci_failure.py build/reports/tier2.log
-      - name: Require executed v220 tests; skipped is NOT pass
+      - name: Require exact 197 executions including 96 gate UI cases and 18 JVM cases; skipped is failure
         if: always()
-        run: |
-          python3 scripts/check_test_results.py 'android/app/build/test-results/testDebugUnitTest/TEST-*.xml' \
-            --require-class com.vinext.tactile.V220ThermalProtectionRobolectricTest --minimum-tests 103 \
-            --require-class-count com.vinext.tactile.V220ThermalProtectionRobolectricTest=36 \
-            --out build/reports/tier2.json
-      - name: Build and audit both release variants with disposable CI-only identity (NO publish)
-        # Independent audit still runs after a unit-test failure. The failed
-        # test job remains failed and can NEVER unblock the main-only release.
+        run: python3 scripts/check_android_results.py --suite unit --out build/reports/tier2.json
+      - name: Audit real standalone release APK with disposable CI-only identity (NO publish)
+        # Audit remains independent after test failures; a failed Tier2 still blocks release.
         if: ${{ !cancelled() }}
         shell: bash
         run: |
           set -euo pipefail
           bash scripts/check_release_build.sh 2>&1 | tee build/reports/release-audit.log
-      - name: Annotate release-variant audit failures
+      - name: Annotate release APK audit failures
         if: failure()
         run: python3 scripts/annotate_ci_failure.py build/reports/release-audit.log
       - uses: actions/upload-artifact@v4
@@ -89,9 +90,17 @@ jobs:
             android/app/build/test-results/
             android/app/build/reports/tests/
           if-no-files-found: error
+      - name: Upload build-only debug APK for inspection (not a release or test-pass claim)
+        if: ${{ !cancelled() && hashFiles('android/app/build/outputs/apk/debug/app-debug.apk') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Core-v2.3.0-debug-${{ github.sha }}
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+          if-no-files-found: error
 
   tier3-kvm-emulator:
-    name: "Tier 3: KVM API ${{ matrix.api }} — real OS + JNI + MotionEvent"
+    name: "Tier 3: KVM API ${{ matrix.api }} — standalone UI + retained JNI"
     runs-on: ubuntu-latest
     needs: [tier1-native-digital-twin]
     timeout-minutes: 40
@@ -115,17 +124,14 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           sudo udevadm settle
           if [ ! -c /dev/kvm ]; then
-            echo "::error::Runner has no /dev/kvm device; hardware KVM is mandatory (no software-emulation fallback)."
+            echo "::error::Hardware /dev/kvm is mandatory; no software-emulation fallback."
             exit 1
           fi
           sudo chmod a+rw /dev/kvm
-          if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
-            echo "::error::Runner cannot access /dev/kvm after udev settle/chmod."
-            exit 1
-          fi
+          test -r /dev/kvm && test -w /dev/kvm
       - name: Install Android SDK and emulator
         run: bash scripts/setup_android_ci.sh emulator platform-tools
-      - name: Boot full Android; inject sensor temperature 36.4 / 39.2 and real window MotionEvents
+      - name: Real UI/Back/recreation/battery tests without Plugin or privileged app permissions
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api }}
@@ -137,7 +143,7 @@ jobs:
           script: bash scripts/run_kvm_tests.sh
       - name: Annotate KVM build/test failures
         if: failure()
-        run: python3 scripts/annotate_ci_failure.py build/reports/kvm-build.log build/reports/kvm-gradle.log build/reports/kvm-scenario.log build/reports/kvm-39c.log build/reports/kvm-host.log
+        run: python3 scripts/annotate_ci_failure.py build/reports/kvm-build.log build/reports/kvm-gradle.log build/reports/kvm-scenario.log build/reports/kvm-39c.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -149,15 +155,15 @@ jobs:
           if-no-files-found: error
 
   release-apk:
-    name: "Release v2.2.0 — shared PKCS12 Core/GuardPlugin + VNM1 latest"
+    name: "Manual release v2.3.0 — standalone Core, existing PKCS12 identity"
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish_release
     needs: [tier1-native-digital-twin, tier2-robolectric, tier3-kvm-emulator]
     timeout-minutes: 35
     permissions:
       contents: write
     concurrency:
-      group: release-latest
+      group: release-v230
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -170,9 +176,9 @@ jobs:
           gradle-version: "8.11.1"
       - name: Install SDK build tools
         run: bash scripts/setup_android_ci.sh
-      - name: Verify the already-signed assets BEFORE building APK (rules-version 220)
+      - name: Verify unchanged legacy bundled assets
         run: make verify-assets
-      - name: Load existing PKCS12 key — NEVER silently generate or rotate release identity
+      - name: Load existing signing key — no fallback generation or rotation
         shell: bash
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -181,7 +187,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          : "${KEYSTORE_BASE64:?Configure the existing shared PKCS12 signing keystore}"
+          : "${KEYSTORE_BASE64:?Configure existing PKCS12 signing keystore}"
           : "${KEYSTORE_PASSWORD:?Configure KEYSTORE_PASSWORD}"
           : "${KEY_ALIAS:?Configure KEY_ALIAS}"
           export KEY_PASSWORD="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
@@ -197,67 +203,39 @@ jobs:
             echo "KEY_ALIAS=$KEY_ALIAS"
             echo "KEY_PASSWORD=$KEY_PASSWORD"
           } >> "$GITHUB_ENV"
-      - name: Build both signed release APKs with the verified bundled rules
+      - name: Build and audit the signed standalone Core APK
         run: |
           set -euo pipefail
-          gradle -p android :app:assembleRelease :plugin:assembleRelease --no-daemon --stacktrace
+          gradle -p android :app:assembleRelease --no-daemon --stacktrace
           cp android/app/build/outputs/apk/release/app-release.apk ViNext-Tactile-Core-release.apk
-          cp android/plugin/build/outputs/apk/release/plugin-release.apk ViNext-Tactile-GuardPlugin-release.apk
           python3 scripts/verify_release_apks.py
-          cp android/app/src/main/assets/tactile_rules.{wasm,wasm.vnm1,slhdsa.pub} .
-      - name: Sign and verify APK VNVC certificates using the existing SLH-DSA implementation
-        shell: bash
-        run: |
-          set -euo pipefail
-          make pq-tool
-          SEED_HEX="$(openssl rand -hex 48)"
-          echo "::add-mask::$SEED_HEX"
-          printf 'ViNext-Tactile v2.2.0 commit=%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/pq-proof.txt"
-          native/bin/pq_sign_tool sign "$SEED_HEX" ViNext-Tactile-Core-release.apk "$RUNNER_TEMP/pq-proof.txt" ViNext-Tactile-Core-release.apk.vnvc ViNext-Tactile-v2.2.slhdsa.pub
-          native/bin/pq_sign_tool sign "$SEED_HEX" ViNext-Tactile-GuardPlugin-release.apk "$RUNNER_TEMP/pq-proof.txt" ViNext-Tactile-GuardPlugin-release.apk.vnvc "$RUNNER_TEMP/plugin.pub"
-          PK_HEX="$(tr -d '[:space:]' < ViNext-Tactile-v2.2.slhdsa.pub)"
-          native/bin/pq_sign_tool verify "$PK_HEX" ViNext-Tactile-Core-release.apk ViNext-Tactile-Core-release.apk.vnvc
-          native/bin/pq_sign_tool verify "$PK_HEX" ViNext-Tactile-GuardPlugin-release.apk ViNext-Tactile-GuardPlugin-release.apk.vnvc
-      - name: Point latest tag at the tested main commit
+      - name: Refuse a stale main or an existing version tag pointing elsewhere
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
-          if gh api "repos/$GH_REPO/git/ref/tags/latest" >/dev/null 2>&1; then
-            gh api --method PATCH "repos/$GH_REPO/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true
-          else
-            gh api --method POST "repos/$GH_REPO/git/refs" -f ref=refs/tags/latest -f sha="$GITHUB_SHA"
-          fi
-      - name: Publish Core + GuardPlugin + signed VNM1 to GitHub Releases latest
+          EXISTING="$(git ls-remote origin refs/tags/v2.3.0 | cut -f1)"
+          test -z "$EXISTING" || test "$EXISTING" = "$GITHUB_SHA"
+      - name: Publish only the standalone Core after explicit manual confirmation and all checks
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: latest
-          name: "ViNext Tactile v2.2.0 — M51 Mild-Heat Guard, ADPF & Auto-Eco"
+          tag_name: v2.3.0
+          name: "ViNext VPN Gate v2.3.0 — Standalone Pre-flight & Shortcuts"
           target_commitish: ${{ github.sha }}
-          files: |
-            ViNext-Tactile-Core-release.apk
-            ViNext-Tactile-GuardPlugin-release.apk
-            ViNext-Tactile-Core-release.apk.vnvc
-            ViNext-Tactile-GuardPlugin-release.apk.vnvc
-            ViNext-Tactile-v2.2.slhdsa.pub
-            tactile_rules.wasm
-            tactile_rules.wasm.vnm1
-            tactile_rules.slhdsa.pub
+          files: ViNext-Tactile-Core-release.apk
           overwrite_files: true
           fail_on_unmatched_files: true
           make_latest: "true"
           prerelease: false
           draft: false
           body: |
-            **ViNext Tactile v2.2.0 (`versionCode = 6`)**
+            **Core com.vinext.tactile v2.3.0 (`versionCode = 7`)**
 
-            - Màn ≤5 điểm: siết từ 35,8°C, khóa từ 36,2°C, nhả dưới 35,0°C; OEM giữ 37,0/38,5°C.
-            - Auto Safe-Null Tầng 1 1ms, cooldown 18s, không chớp 33ms khi tự bảo vệ.
-            - ADPF forecast 30s (API30+), Q10/Arrhenius tương đối, nhắc nghỉ 3 phút khi pin từ 39°C.
-            - Background Drain Guard >450mA ngoài game, Auto-Eco gỡ overlay/VSync; không tự kill app khác.
-            - Core không khai báo Accessibility; GuardPlugin không INTERNET/native .so, canRetrieveWindowContent=false, cùng chứng thư PKCS12.
-            - Wasm v220, 0 imports; assets trong APK được đối chiếu byte với VNM1 phát hành.
-            - Chỉ xuất bản sau C11, Robolectric và cả hai KVM API31/35 đều thành công; không chấp nhận skipped.
-            - Commit: `${{ github.sha }}`. Số đo và giới hạn: `docs/OMEGA_V2_2_0_AUDIT.md`.
+            - Standalone App/Web shortcut launcher: no required Plugin, Accessibility, background service or broad package enumeration.
+            - Five point-in-time checks: active VPN, requested country allowlist, proxy evidence, non-VN/non-UTC+7 timezone, GPS/network providers off.
+            - Bounded sequential IP fallbacks; unknown proxy is not clean. ip-api.com fallback uses unauthenticated HTTP and is explicitly disclosed.
+            - Narrow, per-screen GPS/unknown-proxy override; known proxy=true, missing VPN, disallowed country/timezone stay blocked.
+            - Validated JSON import/export, preferred browser package, API26+ pinned shortcuts, 60-second result expiry.
+            - This is not a VPN/firewall and cannot guarantee another app's routing or anonymity after launch. See docs/VPN_GATE_UPGRADE.md.
+            - Published manually only after Core APK audit, exact unit inventory and both API31/35 KVM suites pass. Commit `${{ github.sha }}`.

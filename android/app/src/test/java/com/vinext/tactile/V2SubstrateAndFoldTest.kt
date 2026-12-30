@@ -6,7 +6,6 @@ import androidx.test.core.app.ApplicationProvider
 import com.vinext.tactile.core.HeatGuardHysteresis
 import com.vinext.tactile.core.InstalledAppCatalog
 import com.vinext.tactile.core.InstalledAppItem
-import com.vinext.tactile.core.SubstrateBridgeClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -73,7 +72,7 @@ class V2SubstrateAndFoldTest {
     }
 
     @Test
-    fun coreManifestHasZeroBindAccessibilityServiceAndBridgeClientFailsClosed() {
+    fun standaloneCoreHasNoBackgroundServiceOrBridgePermission() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val pkgInfo = ctx.packageManager.getPackageInfo(
             ctx.packageName,
@@ -86,6 +85,8 @@ class V2SubstrateAndFoldTest {
                 svc.permission == "android.permission.BIND_ACCESSIBILITY_SERVICE",
             )
         }
-        assertFalse(SubstrateBridgeClient.sendSafeNullFlush(ctx, 1080, 2400))
+        assertTrue(services.isEmpty())
+        val permissions = ctx.packageManager.getPackageInfo(ctx.packageName, android.content.pm.PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty()
+        assertFalse(permissions.any { it.contains("SUBSTRATE_BRIDGE") || it.endsWith("QUERY_ALL_PACKAGES") })
     }
 }
