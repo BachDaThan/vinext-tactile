@@ -6,7 +6,7 @@
 
 Core: `com.vinext.tactile` · `versionName = 2.3.0`, `versionCode = 7`.
 
-> **Verification:** local source/native checks and 18 JVM state/HTTP tests have run. [The first v2.3 CI run](https://github.com/BachDaThan/vinext-tactile/actions/runs/52779281017) built the debug/release APKs and passed the release APK audit, but failed unit-test compilation and KVM assertions; that run is **not green**. See [PR#6](https://github.com/BachDaThan/vinext-tactile/pull/6) for the latest checks and [the verification record](docs/VPN_GATE_UPGRADE.md) for scope/limitations. No physical M51 result is claimed.
+> **Verification:** [run52864761835 / e10787f](https://github.com/BachDaThan/vinext-tactile/actions/runs/52864761835) passed Tier1, **197/197 unit executions**, the real release APK audit and **KVM API31: 8/8 + independent 39.2°C replay**, with no test skips. API35 ran8 tests,7passed/1failed while waiting for Gate window focus, before OS Back input; its39.2°C replay was not reached. The run is **not all-green**. See [PR#6](https://github.com/BachDaThan/vinext-tactile/pull/6) for the latest checks and [the verification record](docs/VPN_GATE_UPGRADE.md) for limitations. No physical M51 result is claimed.
 
 ## Cách dùng
 
@@ -78,7 +78,7 @@ make test-kvm                     # emulator API31+ đã boot, hardware KVM/adb/
 
 Thiếu toolchain → báo BLOCKED/exit khác 0; không chuyển thành test PASS. Gradle mặc định chỉ có `:app`; module Plugin v2.2.0 chỉ opt-in bằng `-PincludeLegacyPlugin=true`, không thuộc build/test/release mặc định.
 
-### CI đã cấu hình, chưa phải kết quả đã chạy
+### CI và phạm vi từng tầng
 
 - Tier1: source contracts, C11 zero-allocation/engine≤8192 B, BS1–11/watchdog/chord, v220 Wasm/asset parity, parser regressions.
 - Tier2: build Core, **197 unit executions**: 179 Robolectric executions đa SDK (96 của cổng mới + 83 giữ lại/migrate), 8 session + 10 HTTP socket tests. Audit APK release thật bằng identity CI tạm, kiểm compiled manifest/NSC, chữ ký, 4 ABI/16 KiB alignment và assets.

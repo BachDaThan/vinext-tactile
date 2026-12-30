@@ -51,6 +51,42 @@ class StandaloneVpnGateInstrumentedTest {
     private fun shell(command: String) = automation.executeShellCommand(command).use {
         android.os.ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().use { reader -> reader.readText() }
     }
+
+    private fun awaitFocusedGate(scenario: ActivityScenario<VpnGateActivity>) {
+        try {
+            var focused = false
+            await("Gate window must be resumed and focused before OS Back") {
+                scenario.onActivity { focused = it.hasWindowFocus() && !it.isFinishing }
+                focused && scenario.state == Lifecycle.State.RESUMED
+            }
+        } catch (failure: AssertionError) {
+            // A TestWatcher runs AFTER use{} closes ActivityScenario. Capture the real
+            // focus owner here, before cleanup can replace it with the launcher.
+            runCatching {
+                Log.i("ViNextKvm", "[v230-gate] focus timeout BEFORE scenario teardown: state=${scenario.state}")
+                scenario.onActivity { activity ->
+                    val decor = activity.window.decorView
+                    val attributes = activity.window.attributes
+                    Log.i("ViNextKvm", "[v230-gate] Gate focus=${activity.hasWindowFocus()} finishing=${activity.isFinishing}" +
+                        " attached=${decor.isAttachedToWindow} shown=${decor.isShown} visibility=${decor.windowVisibility}" +
+                        " size=${decor.width}x${decor.height} display=${decor.display?.displayId}" +
+                        " windowType=${attributes.type} flags=0x${Integer.toHexString(attributes.flags)}")
+                }
+                val selectors = mapOf(
+                    "window windows" to Regex("Window #|mCurrentFocus|mFocusedApp|mTopFocusedDisplayId|mViewVisibility=|mHasSurface=|isOnScreen=|mKeyguardShowing|mShowingLockscreen"),
+                    "input" to Regex("FocusedApplications|FocusedWindows|hasFocus=|hasFocus:|focusable=|FocusEvent|Awaited.*Window|mPendingEvent|dispatchEnabled|dispatchFrozen"),
+                    "activity activities" to Regex("topResumedActivity|mResumedActivity|mLastPausedActivity|VpnGateActivity|mFocusedRootTask"),
+                )
+                for ((service, selected) in selectors) {
+                    val summary = shell("dumpsys -t 2 $service").lineSequence()
+                        .filter { selected.containsMatchIn(it) }.take(18).joinToString(" | ") { it.trim() }
+                    Log.i("ViNextKvm", "[v230-gate] BEFORE teardown $service: ${summary.take(1800)}")
+                }
+            }.onFailure { Log.e("ViNextKvm", "[v230-gate] Focus diagnostic failed; original assertion retained", it) }
+            throw failure
+        }
+    }
+
     @Before fun foregroundFixture() {
         context.getSharedPreferences("vpn_gate_v1", Context.MODE_PRIVATE).edit().clear().commit()
         shell("input keyevent KEYCODE_WAKEUP")
@@ -112,11 +148,7 @@ class StandaloneVpnGateInstrumentedTest {
         val target = ProtectedTarget.create("Settings", ProtectedTarget.APP, "com.android.settings")
         val intent = TargetLauncher.gateIntent(context, target).putExtra("approved", true).putExtra("skip_gate", true)
         ActivityScenario.launch<VpnGateActivity>(intent).use { scenario ->
-            var focused = false
-            await("Gate window must be resumed and focused before OS Back") {
-                scenario.onActivity { focused = it.hasWindowFocus() && !it.isFinishing }
-                focused && scenario.state == Lifecycle.State.RESUMED
-            }
+            awaitFocusedGate(scenario)
             scenario.onActivity { activity ->
                 activity.findViewById<MaterialSwitch>(R.id.override_warnings).isChecked = true
                 assertFalse(activity.findViewById<Button>(R.id.confirm_open).isEnabled)
