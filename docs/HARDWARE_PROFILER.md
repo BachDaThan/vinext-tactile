@@ -18,6 +18,6 @@ The total device battery current cannot attribute drain to one particular app. N
 
 ## Evidence boundary
 
-The API31/35 CI definition injects an emulated sensor and, separately, real Android BatteryManager fixture temperatures via `dumpsys battery`, then asserts the card shows 36.4°C and an independent 39.2°C replay. These are **configured but not yet executed for v2.3.0** in this session. They do not measure a physical phone.
+The API31/35 CI definition injects an emulated sensor and, separately, real Android BatteryManager fixture temperatures via `dumpsys battery`, then asserts the card shows 36.4°C and an independent 39.2°C replay. In the first v2.3.0 CI run52779281017, API31/35 logs confirm the 36.4°C hardware-card case completed; other KVM assertions failed, so the independent39.2°C replay was not reached. This is not an all-KVM PASS or a physical-phone measurement.
 
 Galaxy M51/Android12/replacement5-point/FIFO320 B is the prior user-specified scenario, not fresh device evidence. No physical M51 thermal/cooling, battery-life, One UI survival or touchscreen-repair result is claimed by this upgrade.

@@ -32,6 +32,7 @@ import java.util.Locale
 @RunWith(AndroidJUnit4::class)
 class StandaloneVpnGateInstrumentedTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+    @get:org.junit.Rule val failureReport = KvmFailureReporter()
     private val context get() = instrumentation.targetContext
     private val automation get() = instrumentation.uiAutomation
     private fun await(message: String, condition: () -> Boolean) {

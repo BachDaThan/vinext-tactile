@@ -6,7 +6,7 @@
 
 Core: `com.vinext.tactile` · `versionName = 2.3.0`, `versionCode = 7`.
 
-> **Verification:** this upgrade has local source/native checks and 18 executed JVM state/HTTP tests. It does **not yet have a verified full Android APK build, Robolectric/KVM run or physical M51 result**. The green v2.2.0 checks of merged PR#5 do not certify v2.3.0. See [implementation and verification record](docs/VPN_GATE_UPGRADE.md).
+> **Verification:** local source/native checks and 18 JVM state/HTTP tests have run. [The first v2.3 CI run](https://github.com/BachDaThan/vinext-tactile/actions/runs/52779281017) built the debug/release APKs and passed the release APK audit, but failed unit-test compilation and KVM assertions; that run is **not green**. See [PR#6](https://github.com/BachDaThan/vinext-tactile/pull/6) for the latest checks and [the verification record](docs/VPN_GATE_UPGRADE.md) for scope/limitations. No physical M51 result is claimed.
 
 ## Cách dùng
 

@@ -43,7 +43,7 @@ CI mới build/audit Core một mình; không cài hay bật Plugin/A11y, không
 
 Bản v2.2 có103 unit executions. Đường service/IPC bị gỡ nên nghỉ hưu3 test service V220 ×4 SDK =12 và2 test ZeroShizuku ×4 =8. Các assertion toán/ADPF/current/cooldown/Canvas độc lập còn giữ; test notification/shizuku/dashboard được migrate sang hợp đồng không-background và hardware card, không tuyên bố runtime cũ vẫn chạy.
 
-Inventory mới: **103−12−8 +96 gate Robolectric +8 session +10 HTTP =197**. Trong đó179 Robolectric executions và18 plain-JVM tests. `StandaloneVpnGateRobolectricTest`:24 methods × API26/30/31/35 =96. `check_android_results.py` kiểm source inventory và JUnit XML từng lớp; XML fixtures của5 parser tests không tính là Android evidence.
+Inventory mới: **103−12−8 +96 gate Robolectric +8 session +10 HTTP =197**. Trong đó179 Robolectric executions và18 plain-JVM tests. `StandaloneVpnGateRobolectricTest`:24 methods × API26/30/31/35 =96. `check_android_results.py` kiểm source inventory và JUnit XML từng lớp; XML fixtures của6 parser tests không tính là Android evidence.
 
 Instrumentation cũ có5 methods:2 đường service/touch/notification bị nghỉ hưu cùng tính năng;3 native budget/storm/watchdog/chord/capsule/ADPF methods giữ assertion. Thêm5 standalone OS/UI/preferences/Back/recreation cases (bao gồm ParcelFileDescriptor/file bytes thật cho SAF: roundtrip, quá dung lượng, UTF-8 hỏng) → **8/API**, matrix31/35; thêm replay1 test hardware card với BatteryManager39.2°C, không giả đó là warning-service test. Host touch/service replay v2.2 đã gỡ khỏi pipeline, không dùng kết quả22 touches lịch sử làm nghiệm thu cổng mới.
 
@@ -52,13 +52,14 @@ Instrumentation cũ có5 methods:2 đường service/touch/notification bị ngh
 | Kiểm tra | Trạng thái và phạm vi |
 |---|---|
 | `make validate` | PASS source contracts/XML/JNI/resources/inventory; **không phải Android build** |
-| `make test` | PASS retained GCC C11/C++/native/VM/assets/Node3962 checks;39 Python parser/inventory regressions (14+5+20); zero-allocation/engine2536B/BS1–11 còn giữ |
-| Session + HTTP | **18/18 PASS** bằng Kotlin2.1/JVM17: HTTP socket loopback thật, 429/malformed/redirect/oversize/deadline/cancel/negative-stop, generation/network/TTL/override |
+| `make test` | PASS retained GCC C11/C++/native/VM/assets/Node3962 checks;40 Python parser/inventory regressions (14+6+20); zero-allocation/engine2536B/BS1–11 còn giữ |
+| Session + HTTP | **18/18 PASS** bằng Kotlin2.1/JVM17, compile với `-no-jdk` + public API36 classpath; loopback fixture dùng `ServerSocket`, không `jdk.httpserver`: HTTP socket loopback thật, 429/malformed/redirect/oversize/deadline/cancel/negative-stop, generation/network/TTL/override |
 | Kotlin helper compile | **22 production files (11core +11gate, trừ TargetLauncher) PASS** với Kotlin2.1 + public API36 jar; không compile Activity/Adapter/TargetLauncher/R/resources/R8/JNI-APK |
-| Kotlin syntax | **47 Kotlin/Gradle files PARSE PASS** bằng compiler PSI; chỉ syntax, không resolve AndroidX/R/resources |
+| Kotlin syntax | **49 Kotlin/Gradle files PARSE PASS** bằng compiler PSI; chỉ syntax, không resolve AndroidX/R/resources |
 | Workflow/shell | YAML parse, job graph/Core-only/manual-release guard, shell syntax và `git diff --check` PASS cục bộ; không phải GitHub Actions run |
 | `make check` | Source/native/parser phases PASS, sau đó **exit2/BLOCKED** do `java` không có trong PATH và thiếu full Android toolchain; không tính bước Android là PASS |
-| Full Android debug/release/Robolectric/KVM | **CHƯA CHẠY / BLOCKED**: không có full JDK17/javac, Gradle, SDK build tools/NDK/CMake/adb/KVM trong sandbox |
+| Android build và release APK audit | **PASS trong CI đầu tiên**, run52779281017/commit1acdbf0: debug APK + minified release APK, compiled manifest/NSC/signature/4ABI/16KiB/assets; không phải tất cả tests PASS |
+| Robolectric/KVM | CI đầu tiên **FAIL**: unit tests chưa chạy vì lỗi compile fixture; KVM31/35 build/install thành công nhưng connected tests có assertion fail. Full toolchain vẫn không có cục bộ; phải xem kết quả trên đúng commit mới |
 | API IP công khai / điện thoại M51 | **CHƯA KIỂM** live interoperability, routing/split-tunnel, actual launcher pin, SAF provider/OEM/lifecycle trên thiết bị thật |
 
 Tooling cô lập trong `.cache` chỉ phục vụ kiểm tra hạn chế: JRE17, Kotlin2.1; JUnit dựng từ upstream tagr4.13.2 (Version.java in `4.13.2-SNAPSHOT`), JSON-java tag20240303, genuine Hamcrest. Không đưa tooling/binary/log jar vào Git, không dựng Android mocks/stubs để giả APK pass. Các HTTP server là test fixtures qua socket thật, không phải gọi IP endpoints live.
@@ -66,6 +67,18 @@ Tooling cô lập trong `.cache` chỉ phục vụ kiểm tra hạn chế: JRE17
 Không dùng CI xanh v2.2 để chứng nhận v2.3. Lượt triển khai cục bộ trước đó không commit/push, dispatch/rerun Actions, mở PR, merge hay publish. Người dùng sau đó đã cho phép commit/push và tạo **PR nháp** để CI chạy tự động. Phiên Arena cố định nhánh `arena/bda1193c-vinext-tactile`, nên dùng chính nhánh này thay vì tạo nhánh khác. Việc mở PR không chứng nhận Android PASS; phải đọc kết quả của đúng commit mới.
 
 CI đính kèm `Core-v2.3.0-debug-<commit>` trong Artifacts nếu tạo được `app-debug.apk` (giữ14 ngày), kể cả khi bước unit test sau build thất bại. Đây chỉ là APK debug để kiểm tra, không phải artifact đã qua toàn bộ kiểm thử và không phải production release; đọc kết quả Tier1/2/3 trước khi đánh giá. APK release audit dùng khóa CI tạm không được upload/phát hành. Không merge PR hay kích hoạt job publish trong yêu cầu này.
+
+## Lỗi CI đầu tiên và sửa hạ tầng test
+
+Run [52779281017](https://github.com/BachDaThan/vinext-tactile/actions/runs/52779281017), PR#6/commit`1acdbf0`:
+
+- Tier1 PASS; Core debug/release thực sự build được. Release audit PASS: vc7/v2.3.0, size2,014,099B, compiled manifest/NSC, chữ ký CI tạm,4ABI/16KiB/assets. Artifact debug có thật; không phải production release.
+- `compileDebugUnitTestKotlin` không thấy `com.sun.net.httpserver`. Plain kotlinc/JDK trước đó thấy module này nhưng Android Gradle dùng platform classpath khác;197 unit executions thực tế **0**, không tính là PASS.
+- KVM31/35 build/install được APK test và đã chạy connected tests, nhưng có `AssertionError`. Console/annotations cũ không ghi tên/stack đủ để xác định assertion nào. Không suy đoán lỗi production hoặc hạ assertion.
+
+Thay HTTP fixture bằng HTTP/1.1 thật trên `java.net.ServerSocket` loopback (gồm Content-Length/chunked/redirect/rate-limit/đóng socket). Giữ nguyên10 HTTP tests và mọi assertion; không thêm network library, không mock HttpURLConnection. Biên dịch lại18 JVM tests với `-no-jdk`/API36 rồi thực chạy trên JRE17 đã PASS, nên không còn dựa vào JDK-only server APIs.
+
+Failure trap KVM nay luôn xuất exact JUnit inventory, tên test và bounded full stack ngay cả khi Gradle thoát lỗi; vẫn giữ exit code gốc. Thêm TestWatcher test-only ghi lỗi vào logcat và parser regression xác nhận failure không biến thành PASS. Chưa có kết quả KVM xanh cho các sửa này cho đến khi run mới hoàn tất.
 
 ## Nghiệm thu Android còn cần thực hiện
 

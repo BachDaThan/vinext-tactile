@@ -1,14 +1,9 @@
 package com.vinext.tactile
 
-import com.sun.net.httpserver.HttpExchange
-import com.sun.net.httpserver.HttpServer
 import com.vinext.tactile.gate.*
 import org.junit.Assert.*
 import org.junit.Test
 import java.net.HttpURLConnection
-import java.net.InetSocketAddress
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -16,32 +11,6 @@ import java.util.concurrent.TimeUnit
 /** Real JVM loopback HTTP requests. Fixtures do NOT certify live third-party API availability. */
 class IpFallbackHttpTest {
     private val good = """{"country_code":"US","proxy":false}"""
-
-    private class Fixture : AutoCloseable {
-        val hits = ConcurrentLinkedQueue<String>()
-        private val handlers = ConcurrentHashMap<String, (HttpExchange) -> Unit>()
-        private val threads = Executors.newFixedThreadPool(3) { Thread(it, "ip-http-fixture").apply { isDaemon = true } }
-        private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
-            executor = threads
-            createContext("/") { exchange ->
-                hits.add(exchange.requestURI.path)
-                try { handlers[exchange.requestURI.path]?.invoke(exchange) ?: exchange.sendResponseHeaders(404, -1L) }
-                catch (_: java.io.IOException) { /* A cancelled client is expected to close its socket. */ }
-                finally { exchange.close() }
-            }
-            start()
-        }
-        fun endpoint(path: String, format: IpResponses.Format = IpResponses.Format.CUSTOM) =
-            IpEndpoint("http://127.0.0.1:${server.address.port}$path", format, "fixture $path")
-        fun handle(path: String, handler: (HttpExchange) -> Unit) { handlers[path] = handler }
-        fun reply(path: String, status: Int, body: String, chunked: Boolean = false) = handle(path) { exchange ->
-            val bytes = body.toByteArray(Charsets.UTF_8)
-            exchange.sendResponseHeaders(status, if (chunked) 0L else bytes.size.toLong())
-            exchange.responseBody.use { it.write(bytes) }
-        }
-        fun client(vararg paths: String) = IpFallback(paths.map { endpoint(it) }, { it.openConnection() as HttpURLConnection })
-        override fun close() { server.stop(0); threads.shutdownNow() }
-    }
 
     @Test fun defaultProviderOrderAndCustomAppendAreFixedAndBounded() {
         val chain = IpEndpoints.chain(listOf("https://example.com/a", "https://example.com/b"))
@@ -53,7 +22,7 @@ class IpFallbackHttpTest {
         assertThrows(IllegalArgumentException::class.java) { IpEndpoints.chain(listOf("http://example.com")) }
     }
     @Test fun rateLimitThenMalformedBodyFallBackSequentially() {
-        Fixture().use { server ->
+        LoopbackHttpFixture().use { server ->
             server.reply("/rate", 429, "too many requests")
             server.reply("/bad", 200, "<html>not JSON</html>")
             server.reply("/good", 200, good)
@@ -66,7 +35,7 @@ class IpFallbackHttpTest {
     }
     @Test fun validVietnamOrKnownProxyTrueStopsInsteadOfSearchingForPass() {
         for (negative in listOf("""{"country_code":"VN","proxy":false}""", """{"country_code":"US","proxy":true}""")) {
-            Fixture().use { server ->
+            LoopbackHttpFixture().use { server ->
                 server.reply("/negative", 200, negative); server.reply("/favorable", 200, good)
                 val result = server.client("/negative", "/favorable").use { it.check() }
                 assertEquals(listOf("/negative"), server.hits.toList())
@@ -76,7 +45,7 @@ class IpFallbackHttpTest {
         }
     }
     @Test fun countryOnlyProviderRemainsUnknownAndDoesNotSearchForCleanProxy() {
-        Fixture().use { server ->
+        LoopbackHttpFixture().use { server ->
             server.reply("/who", 200, """{"success":true,"country_code":"SG","proxy":false}""")
             server.reply("/clean", 200, good)
             val client = IpFallback(listOf(server.endpoint("/who", IpResponses.Format.IPWHO), server.endpoint("/clean")),
@@ -88,10 +57,9 @@ class IpFallbackHttpTest {
         }
     }
     @Test fun redirectsAreNotFollowedAndCannotEscapeTheConfiguredChain() {
-        Fixture().use { server ->
+        LoopbackHttpFixture().use { server ->
             server.handle("/redirect") { exchange ->
-                exchange.responseHeaders.set("Location", server.endpoint("/trap").url)
-                exchange.sendResponseHeaders(302, -1L)
+                exchange.reply(302, headers = mapOf("Location" to server.endpoint("/trap").url))
             }
             server.reply("/trap", 200, good); server.reply("/next", 200, good)
             val result = server.client("/redirect", "/next").use { it.check() }
@@ -100,7 +68,7 @@ class IpFallbackHttpTest {
         }
     }
     @Test fun bothDeclaredAndChunkedOversizedBodiesAreRejected() {
-        for (chunked in listOf(false, true)) Fixture().use { server ->
+        for (chunked in listOf(false, true)) LoopbackHttpFixture().use { server ->
             server.reply("/large", 200, "x".repeat(IpFallback.MAX_BODY_BYTES + 1), chunked)
             server.reply("/next", 200, good)
             val result = server.client("/large", "/next").use { it.check() }
@@ -109,7 +77,7 @@ class IpFallbackHttpTest {
         }
     }
     @Test fun allFailuresStayClosedAndDiagnosticsDoNotEchoBodiesOrSecretUrls() {
-        Fixture().use { server ->
+        LoopbackHttpFixture().use { server ->
             val secret = "do-not-echo-this-token"
             server.reply("/failure", 500, secret)
             val endpoint = server.endpoint("/failure").copy(url = server.endpoint("/failure").url + "?key=$secret", label = "API tùy chỉnh 1")
@@ -122,7 +90,7 @@ class IpFallbackHttpTest {
         }
     }
     @Test fun cancelledBeforeStartSendsNoHttpRequests() {
-        Fixture().use { server ->
+        LoopbackHttpFixture().use { server ->
             server.reply("/good", 200, good)
             val client = server.client("/good")
             client.cancel()
@@ -132,14 +100,14 @@ class IpFallbackHttpTest {
         }
     }
     @Test fun inFlightCancellationNeverFallsThroughToAnotherProvider() {
-        Fixture().use { server ->
+        LoopbackHttpFixture().use { server ->
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
             val thread = Executors.newSingleThreadExecutor()
             server.handle("/slow") { exchange ->
                 entered.countDown()
                 release.await(3, TimeUnit.SECONDS)
-                exchange.sendResponseHeaders(200, -1L)
+                exchange.reply(200)
             }
             server.reply("/next", 200, good)
             val client = IpFallback(listOf(server.endpoint("/slow"), server.endpoint("/next")),
@@ -155,13 +123,11 @@ class IpFallbackHttpTest {
         }
     }
     @Test fun totalDeadlineRejectsLateResponsesAndNeverReturnsAnApproval() {
-        Fixture().use { server ->
+        LoopbackHttpFixture().use { server ->
             val release = CountDownLatch(1)
             server.handle("/slow") { exchange ->
                 release.await(2, TimeUnit.SECONDS)
-                val bytes = good.toByteArray()
-                exchange.sendResponseHeaders(200, bytes.size.toLong())
-                exchange.responseBody.use { it.write(bytes) }
+                exchange.reply(200, good.toByteArray(Charsets.UTF_8))
             }
             val started = System.nanoTime()
             try {

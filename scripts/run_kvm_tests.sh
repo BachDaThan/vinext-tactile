@@ -23,7 +23,9 @@ report_failure() {
   local rc="$1" line="$2" command="$3"
   trap - ERR
   echo "::error::KVM scenario failed (exit=$rc, line=$line): $command" >&2
-  # Preserve the original failure and collect bounded diagnostics, never retry tests.
+  # Surface test identity + full bounded JUnit stack even when Gradle exits early.
+  # The original nonzero exit is preserved; diagnostics never retry or waive a test.
+  python3 scripts/check_android_results.py --suite instrumented --out build/reports/tier3-failed.json || true
   timeout 10s adb shell dumpsys window windows > build/reports/kvm-window-failure.txt 2>&1 || true
   timeout 10s adb shell dumpsys power > build/reports/kvm-power-failure.txt 2>&1 || true
   timeout 10s adb shell dumpsys activity activities > build/reports/kvm-activity-failure.txt 2>&1 || true

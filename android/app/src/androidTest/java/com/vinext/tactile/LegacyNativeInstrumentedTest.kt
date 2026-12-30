@@ -12,6 +12,7 @@ import org.junit.runner.RunWith
 /** Independent legacy JNI regressions; launcher startup never activates this engine. */
 @RunWith(AndroidJUnit4::class)
 class LegacyNativeInstrumentedTest {
+    @get:org.junit.Rule val failureReport = KvmFailureReporter()
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test
