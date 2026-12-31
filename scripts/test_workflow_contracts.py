@@ -18,6 +18,24 @@ class WorkflowContractsTests(unittest.TestCase):
         self.assertIn(before, self.workflow)
         self.assertTrue(check(self.workflow.replace(before, before[1:-1]), self.kvm, self.audit))
 
+    def test_unbounded_emulator_action_or_larger_timeout_or_missing_matrix_is_rejected(self):
+        for before, after in (("python3 scripts/run_owned_emulator.py --api", "reactivecircus/android-emulator-runner@v2 --api"),
+                              ("timeout-minutes: 40", "timeout-minutes: 90"),
+                              ("api: [31, 35]", "api: [35]"),
+                              ("system-images;android-${{ matrix.api }};google_apis;x86_64", "system-images;android-35;google_apis;x86_64")):
+            self.assertIn(before, self.workflow)
+            self.assertTrue(check(self.workflow.replace(before, after), self.kvm, self.audit))
+
+    def test_losing_process_ownership_or_skipping_real_payload_is_rejected(self):
+        runner = (ROOT / "scripts/run_owned_emulator.py").read_text()
+        for before, after in (("start_new_session=True", "start_new_session=False"),
+                              ("os.WNOWAIT", "0"),
+                              ("os.killpg(self.pid, signum)", "pass"),
+                              ("payload(['bash', 'scripts/run_kvm_tests.sh']", "payload(['echo', 'not-run']"),
+                              ("self.process.wait(timeout=kill_seconds)", "0")):
+            self.assertIn(before, runner)
+            self.assertTrue(check(self.workflow, self.kvm, self.audit, runner.replace(before, after)))
+
     def test_automatic_or_non_main_or_default_on_publication_is_rejected(self):
         for before, after in ((" && github.event_name == 'workflow_dispatch'", ""),
                               ("github.ref == 'refs/heads/main' && ", ""),

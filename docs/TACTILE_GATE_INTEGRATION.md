@@ -1,6 +1,6 @@
 # v2.3.1 — khôi phục Tactile, bổ sung VPN Gate
 
-> **Trạng thái mới nhất xem mục9–11. Phần1–8 là ảnh chụp bằng chứng local trước CI:** đã khôi phục/tích hợp source; **chưa nghiệm thu Android ở thời điểm lập báo cáo**. Người dùng đã duyệt commit/push, tạo PR mới và **một lượt CI**, chỉ merge khi mọi kiểm tra đạt; không duyệt phát hành. Kết quả CI/merge tiếp theo được ghi tại PR, không suy ra từ bảng local này. Đếm source không phải test PASS.
+> **Trạng thái mới nhất xem mục9–14. Phần1–8 là ảnh chụp bằng chứng local trước CI:** đã khôi phục/tích hợp source; **chưa nghiệm thu Android ở thời điểm lập báo cáo**. Người dùng đã duyệt commit/push, tạo PR mới và **một lượt CI**, chỉ merge khi mọi kiểm tra đạt; không duyệt phát hành. Kết quả CI/merge tiếp theo được ghi tại PR, không suy ra từ bảng local này. Đếm source không phải test PASS.
 
 ## 1. Phạm vi và tính liên tục
 
@@ -167,10 +167,102 @@ Diff cốt lõi (không phải toàn patch):
 
 Lượt CI mới được người dùng yêu cầu sẽ chạy từ corrective push trên đúng nhánh. Kết quả trước đó **không chứng nhận bản sửa này**; chỉ merge nếu mọi gate bắt buộc của đúng SHA xanh, không tính missing/skipped/unrun là PASS. Không release/tag/signing change.
 
+## 12. CI3 PASS, PR7 đã merge; kết quả main riêng ở mục13
+
+Bản sửa **75f07a02d0822c4a17ec261066c4fecc2a16506b**, parent99a98ba, đã push fast-forward lên đúng nhánh Arena. [Run52979442023/attempt1](https://github.com/BachDaThan/vinext-tactile/actions/runs/52979442023) **SUCCESS**, không rerun/retry/bypass. [PR7](https://github.com/BachDaThan/vinext-tactile/pull/7) đã merge thường với exact-head guard, **chỉ sau** kiểm tra structured results + OPEN/MERGEABLE/CLEAN trên đúng head.
+
+| Gate trên75f07a0 | Kết quả CI3 đã kiểm |
+|---|---|
+| Tier1/job164034705023 | **PASS** |
+| Unit/job164034704756 | **277/277,0fail,0skip**, complete, inventory_mismatches={} |
+| Hai APK audit cùng job Tier2 | **PASS** Core2,139,388B + Plugin23,537B;2.3.1/vc8; CI-only identity, không publish |
+| API31/job164035019763 | **5 Gate +5 Tactile =10/10,0fail,0skip**; required replays/host scenarios đạt theo fail-closed job |
+| API35/job164035019848 | **5 Gate +5 Tactile =10/10,0fail,0skip**; required replays/host scenarios đạt theo fail-closed job |
+| Manual release/job164038272020 | **SKIPPED** đúng guard, không tính là test PASS |
+
+Cả hai API có đủ ba receipts `cleanup=destroyed/detached/removed` và `unverifiedShortcut=blocked overrideCannotBypass=true osBack=blocked`. Ca Settings/recreation thật cũng đã đạt trong inventory5 Gate; không tăng focus8s/bỏ OS Back. Đây là regression evidence cho đúng head, không chứng minh mọi emulator/OEM sẽ không bao giờ mất focus, cũng không khôi phục được full dump CI2 bị chặn tải.
+
+Merge commit **3f40d3fb4aa368f6364f8b084406e344d21db3fd**. Đã đối chiếu merge tree bằng đúng tested tree `eaaba60db60c7ee693af1f5d67baa0ff46577d05`; không đổi nhánh local, không xóa/rename branch. Main đã chuyển sang merge commit, **không** có nghĩa tag v2.3.0 bị chuyển.
+
+Workflow push-to-main hiện có tự khởi chạy [52980739786/attempt1](https://github.com/BachDaThan/vinext-tactile/actions/runs/52980739786), head3f40d3f/eventpush, đã được người dùng biết/chấp thuận trước merge. **Đã kết thúc CANCELLED do API31 vượt40 phút**, không phải main all-green; không có rerun/dispatch/cancel do agent thực hiện.
+
+| Gate main3f40d3f | Trạng thái đã đọc riêng, không lấy PR thay thế |
+|---|---|
+| Tier1/job164039003191 | **PASS** |
+| Tier2/job164039002529 | **277/277,0fail/skip** + real Core2,139,388B/Plugin23,537B audit **PASS** |
+| API35/job164039472040 | **5+5=10/10,0fail/skip**, complete + cleanup/OS Back receipts, job **PASS** |
+| API31/job164039472018 | **CANCELLED/timeout40m**; log người dùng bổ sung xác nhận **10/10 + cả hai replay + host PASS**, sau đó kẹt tại **Terminate Emulator**; xem mục14 |
+| Main workflow tổng/release job | **CANCELLED**; release/job164059065456 **SKIPPED**, không manual publish |
+
+Kết quả PR CI/merge và trạng thái main riêng ghi tại [comment8256499450](https://github.com/BachDaThan/vinext-tactile/pull/7#issuecomment-8256499450). Watcher chỉ đọc đã thoát exit1 sau khi run bị hủy bởi giới hạn thời gian; không tự chạy lại workflow. Kết quả main không được thay bằng PR green.
+
+Recheck read-only sau merge: v2.3.0 vẫn trỏcd79f730e69b6b3a339fd111d9f7a9f686f58074; release504726745/sole asset975066112,2,014,099B, GitHub digest `2fd078ec2c196153cb2628d7a2404d16ff10d07e58189915221be11e4fac4faa` nguyên vẹn; không tải/hash asset độc lập. Không có tag v2.3.1, không publication/production signing change. Phần báo cáo kết quả sau run này **chỉ cập nhật local**, không push một result-only commit để sinh thêm CI.
+
+## 13. Main API31 timeout — bằng chứng trước khi nhận log bổ sung (đã cập nhật ở mục14)
+
+Sau khi người dùng hỏi lại trạng thái, đã đọc run/job/check annotations hoàn tất: [run52980739786](https://github.com/BachDaThan/vinext-tactile/actions/runs/52980739786) **CANCELLED**; [jobAPI31/164039472018](https://github.com/BachDaThan/vinext-tactile/actions/runs/52980739786/job/164039472018) có lỗi chính xác **“The job has exceeded the maximum execution time of 40m0s”** và **“The operation was canceled.”** Action KVM hai pha bị canceled; job chạy40m3s. Đây không phải bằng chứng đã tái phát assertion focus8s API35.
+
+Structured annotations API31 có **5 Gate +5 Tactile =10/10,0hard_failures,0skipped,complete=true** và cleanup/OS-Back receipts. Tuy nhiên combined inventory được in **trước** replay Tactile39.2°C/host script/thu log và action emulator teardown. Không có full log để xác nhận chính xác đã kẹt tại replay, host command, thu log hay tắt emulator; không khẳng định các phần đó đã FAIL hoặc đã hoàn tất. Không gắn nhãn “chỉ hạ tầng/ứng dụng vô can”. Unit277, native/audit và API35 vẫn PASS như bảng riêng.
+
+Đã thử read-only cả raw job log và artifact `tier3-kvm-api-31-results` (artifact18337534753,20,254B, không expired). Cả hai download đều **EOF tại artifact hosts ngoài allowlist**, raw job log0bytes; GitHub job web chỉ cho annotations và báo log cần đăng nhập/raw view. Không có full raw log/artifact được tải. Không yêu cầu credentials hoặc đổi kết nối GitHub vì API/auth vẫn hoạt động. Cần phần cuối log action hoặc artifact người dùng đính kèm để xác định đúng command/teardown đang chặn; chưa viết/push bản sửa dựa vào suy đoán.
+
+Upstream runner source có `killEmulator()` gọi `adb emu kill` không đặt deadline; script repo cũng còn những lệnhADB/replay không deadline. Đây là **các điểm có thể chặn cần phân biệt bằng log**, không phải bằng chứng quy kết root cause của run này. Không tăng timeout40m, bỏ test/assertion hoặc tự rerun để tìm xanh. Chưa được cấp thêm CI sau corrective push đã dùng.
+
+Cập nhật này chỉ là báo cáo local + trạng thái PR comment; **không source change/commit/push/new CI/release**.
+
+## 14. Log người dùng chốt teardown emulator; bản sửa lifecycle đang local
+
+Người dùng đã dán đầy đủ log action sau yêu cầu ở mục13. Đuôi log có thứ tự rõ:
+
+```text
+OK (1 test)                    # replay Tactile39.2°C
+[Tier3:host] ... hard_failures=0 skipped=0
+KVM API31: ... both independent 39.2C replays ... PASS; hard_failures=0 skipped=0
+Terminate Emulator
+Error: The operation was canceled.
+```
+
+**Kết luận được cập nhật:** 10 test chính, hai replay và host-input/AFK/same-PID/foreground checks đều hoàn tất. Job bị kẹt **sau payload, trong teardown của action**, không phải thiếu replay/host hoặc tái phát focus8s. Trạng thái GitHub của main vẫn là **CANCELLED**, không sửa báo cáo thành SUCCESS chỉ vì các assertions đã qua.
+
+[Upstream emulator-manager.ts](https://github.com/ReactiveCircus/android-emulator-runner/blob/v2/src/emulator-manager.ts) gọi `killEmulator → adb emu kill → await exec.exec(...)` không đặt deadline. [main.ts](https://github.com/ReactiveCircus/android-emulator-runner/blob/v2/src/main.ts) chờ nó sau khi custom script đã xong. **Nguyên nhân pipeline kéo tới40m là teardown phụ thuộc vô hạn vào console này.** Chưa kết luận nguyên nhân nội bộ khiến console không trả lời; các warning ColorBuffer không tự chứng minh app hỏng hoặc là nguyên nhân hang.
+
+### Bản sửa thực đã viết, chưa commit/push/CI
+
+- Thay action sở hữu shutdown bằng `scripts/run_owned_emulator.py` (Python stdlib/Linux). Cài đúng system image bằng setup SDK hiện có; AVD tạm riêng; giữ API31/35, pixel_6, google_apis/x86_64, KVM bắt buộc,3072MiB/2cores và flags GPU/animations như trước. Không đổi default keyboard theo action cũ.
+- Tự `Popen(start_new_session=True)` emulator thật, lưu PID/PGID của chính nó. Giữ leader bằng `waitid(WNOWAIT)` tới cuối để tránh PID reuse. Không `adb emu kill`, kill-server, pkill hoặc dò/kết liễu emulator khác theo tên/port. Kiểm port rảnh và actual SDK đúng matrix trước khi chạy payload.
+- Teardown trực tiếp kernel SIGTERM với grace2s, rồi SIGKILL tối đa2s nếu còn live member, kiểm group đã quiet và reap leader. Escalation được ghi `forced=true` + warning, không giả test status; không đóng/reap được là lỗi. Stop idempotent; không signal lại PID đã reap. Child stdout/tee được drain hữu hạn khi shell đã xong.
+- Boot deadline300s, payload deadline1200s, command setup hữu hạn; đây là giới hạn fail-closed, không retry. **Job vẫn40m, focus vẫn8s**. Chạy đúng `bash scripts/run_kvm_tests.sh` một lần; app/native/instrumentation/payload/replays/host source không đổi.
+- Giữ test failure/cancellation là nonzero. Signal handler chỉ ghi yêu cầu, không ném exception đúng khe Popen/ownership; wait-loop hủy rồi finally cleanup. Phát hiện emulator chết trước teardown là lỗi. Ghi `emulator-console.log`, `emulator-runner.log`, `emulator-lifecycle.json` vào artifacts; thiếuKVM/SDK không ghi device PASS.
+- Thêm16 regression chạy **process/session/signal Linux thật**: status0/nonzero, TERM/KILL, descendant sống sau leader, PID pin/reap/idempotence, không giết group khác, deadline/cancel, stdout drain và emulator-process death. Không fake SDK/ADB/emulator để duyệt device PASS. Make/Tier1 chạy các test này; workflow guards10 cases chống quay lại unbounded action, tăng40m, bỏ API/ownership/payload.
+
+Diff workflow cốt lõi:
+
+```diff
+-uses: reactivecircus/android-emulator-runner@v2
+-# custom script xong vẫn chờ console shutdown vô hạn
++python3 scripts/run_owned_emulator.py --api ${{ matrix.api }}
++# payload y nguyên; finally stop/reap đúng group, deadline hữu hạn
+```
+
+| Kiểm tra bản sửa mới thực chạy | Kết quả / giới hạn |
+|---|---|
+| `make test` | **PASS** native/BS1–11/Wasm/assets + Node3962 + **Python69** (14report+6inventory+23APK-parser+10workflow+16process lifecycle) |
+| `make validate` / exact Android source inventory | **PASS source-only**,33XML/18JNI, vẫn277unit +10instrumented; không phải Android execution |
+| Real YAML parse / Python / shell / diff | PyYAML6.0.3 parse thật + py_compile/bash-n/git-diff-check **PASS** |
+| New owned runner local preflight | **BLOCKED/exit2** do không có /dev/kvm; lifecycle JSON có tests_exit_code=null/cleanup=null/result=failure, không giả emulator PASS |
+| App/native/device payload diff | Không đổi so với75f07a0; không chỉnh Gate, approval/permission, Native/JNI/assets, run_kvm_tests hay host-input assertions |
+| SDK/KVM runner end-to-end mới | **CHƯA CHẠY**. Host process regressions không chứng nhận Android boot/interoperability; cần CI mới được người dùng duyệt |
+
+Đã đối chiếu source ADB daemon Linux tách `setsid()` riêng; cleanup không dừng ADB server. Ba edge-review cho thay đổi này: **lifecycle/cancellation/PID reuse**, **console mất phản hồi hoặc emulator chết**, **scope quyền/KVM/foreign-process isolation**. Không gọi bản runner mới all-green bằng kết quả runner cũ.
+
+Cùng nhánh Arena, HEAD/remote vẫn75f07a0; main3f40d3f. Không còn PR mở thực tế ở lần query read-only; PR7 đã merge, nên corrective push tiếp cần PR kế tiếp **từ cùng nhánh**, không đổi/tạo nhánh. Chưa có push/CI mới sau khi người dùng đưa log. Người dùng đã chọn `approve_ci_conditional_merge`: duyệt corrective commit/push, mở PR tiếp theo trên cùng nhánh và **1PR CI**, chỉ merge sau mọi gate đạt; đã rõ main CI tự chạy sau merge. Không tự retry/bypass/release/tag/signing change.
+
+Trước corrective push, snapshot lại tái tạo Git HEAD ởbase1dd1e82. Guard dừng **trước commit/push/CI**; đã stage toàn tree, fetch remote75f07a0, kiểm source trùng remote ngoại trừ đúng8 file sửa chủ đích, rồi CAS update-ref về75f07a0. Staged tree hash giữ nguyên; không reset/checkout/force-push/ghi đè source. Tool cache bị loại khỏi snapshot; đã tải lại parser YAML và chạy lại toàn bộ portable/source checks PASS trên tree bảo toàn.
+
 ## [HLM-CHECKPOINT]
 
-- Nhánh Arena `arena/bda1193c-vinext-tactile`; parent bản sửa99a98ba; PR7 vẫn mở, chưa merge. Bản sửa owned-task isolation + Settings/OS-Back regression + pre-teardown diagnostic đã viết, chờ corrective push/CI được người dùng yêu cầu.
-- Kiến trúc: đầy đủ Tactile + VPN riêng, config-only/lazy/opt-in;2.3.1/vc8, native/JNI/DSL/assets giữ baseline. Không đổi production để ép test focus.
-- CI1/run52885385175/head6026c9b: unit269/277 (8FAIL), KVM31/35 và auditPASS. CI2/run52895587534/head99a98ba: **unit277/277, Tier1, cả hai APK audit và KVM31PASS**; KVM35Gate4/5FAIL do window focus; Tactile35/replays/host chưa chạy; releaseSKIPPED.
-- Local lần sửa focus: portable/native/Wasm/Node3962/Python51PASS; source277+10/PSI73 lỗi0/shell/diffPASS. Android chưa chạy local; causal attribution cho CI2 còn giới hạn như mục11.
-- Người dùng đã duyệt rõ fix+push để chạy CI kế tiếp. Không tự retry/bypass/merge khi đỏ/publish. Chỉ conditional merge sau all-green đúng head; automatic main CI sau merge đã được duyệt trước. v2.3.0/tag/APK và signing identity giữ nguyên.
+- Nhánh cố định `arena/bda1193c-vinext-tactile`, HEAD/remote75f07a0; PR7 đã merge trước đó thành main3f40d3f sau CI3 SUCCESS. Bản sửa CI teardown mới **chưa commit/push**,8files worktree (workflow/Makefile/guards/validator/new runner+16tests/report).
+- Log người dùng xác nhận mainAPI31 hoàn tất10/10, cả2 replay và host checks rồi kẹt `Terminate Emulator`; overall52980739786 vẫnCANCELLED/40m. Root pipeline: upstream `adb emu kill` await không deadline; không suy đoán root nội bộ graphics/console.
+- Runner mới sở hữu process group/PID, pin WNOWAIT, kernel TERM2s→KILL2s/verify/reap; status/cancel fail-closed, no test retry, no app/payload change, giữ40m/8s/API31+35. Native/Plugin/v2.3.0/signing không đổi.
+- Local **make testPASS (Node3962/Python69/native/Wasm), source277+10/YAML/Python/shell/diffPASS,16real Linux process testsPASS**. New runner Android/KVM **NOT RUN**, preflightBLOCKED2 chính xác. Cần CI mới, không mang green cũ qua runner mới.
+- Người dùng đã duyệt `approve_ci_conditional_merge`: tiếp theo commit/push cùng nhánh, PR mới và1PR CI, conditional merge sau all-green; main CI tự động đã được duyệt. Không retry/bypass/publish; restoration release vẫn chưa được duyệt.

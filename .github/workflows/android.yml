@@ -130,20 +130,16 @@ jobs:
           sudo chmod a+rw /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
       - name: Install Android SDK and emulator
-        run: bash scripts/setup_android_ci.sh emulator platform-tools
+        run: bash scripts/setup_android_ci.sh emulator platform-tools "system-images;android-${{ matrix.api }};google_apis;x86_64"
       - name: "Two isolated phases: VPN without grants/Plugin, then enabled Tactile + companion"
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: ${{ matrix.api }}
-          target: google_apis
-          arch: x86_64
-          profile: pixel_6
-          disable-animations: true
-          emulator-options: -accel on -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -memory 3072 -cores 2
-          script: bash scripts/run_kvm_tests.sh
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/reports
+          python3 scripts/run_owned_emulator.py --api ${{ matrix.api }} 2>&1 | tee build/reports/emulator-runner.log
       - name: Annotate KVM build/test failures
         if: failure()
-        run: python3 scripts/annotate_ci_failure.py build/reports/kvm-build.log build/reports/kvm-gradle.log build/reports/kvm-scenario.log build/reports/kvm-39c.log build/reports/kvm-tactile-gradle.log build/reports/kvm-tactile-39c.log
+        run: python3 scripts/annotate_ci_failure.py build/reports/emulator-runner.log build/reports/emulator-console.log build/reports/kvm-build.log build/reports/kvm-gradle.log build/reports/kvm-scenario.log build/reports/kvm-39c.log build/reports/kvm-tactile-gradle.log build/reports/kvm-tactile-39c.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
