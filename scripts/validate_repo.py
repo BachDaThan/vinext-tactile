@@ -157,7 +157,7 @@ def check_ci_docs_inventory():
         require((ROOT / name).is_file(), f"Missing project file {name}")
     workflow = (ROOT / ".github/workflows/android.yml").read_text()
     for marker in ("KEYSTORE_BASE64", "ViNext-Tactile-Core-release.apk", "check_android_results.py", "check_release_build.sh",
-                   "reactivecircus/android-emulator-runner@v2", "softprops/action-gh-release@v2", "publish_release"):
+                   "python3 scripts/run_owned_emulator.py --api", "softprops/action-gh-release@v2", "publish_release"):
         require(marker in workflow, f"Missing integrated CI marker {marker}")
     require(":plugin:assembleDebug" in workflow and "ViNext-Tactile-GuardPlugin-release.apk" in workflow, "Optional companion must be built/audited with restored Tactile")
     from check_workflow_contracts import check

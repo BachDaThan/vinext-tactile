@@ -6,7 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def check(workflow, kvm, audit):
+def check(workflow, kvm, audit, runner=None):
     errors = []
 
     def need(condition, message):
@@ -56,6 +56,30 @@ def check(workflow, kvm, audit):
          "Unit tier must build both modules and execute Core tests")
     need("--suite unit" in workflow and "check_release_build.sh" in workflow, "Exact unit and real APK gates required")
     need("gh release" not in audit and "action-gh-release" not in audit, "Disposable CI identity must never publish")
+
+    # Lifecycle ownership is part of CI correctness, not a reason to waive tests.
+    tier3_match = re.search(r"^  tier3-kvm-emulator:\n(.*?)(?=^  [\w-]+:\n|\Z)", workflow, re.M | re.S)
+    tier3 = tier3_match.group(1) if tier3_match else ""
+    need("    timeout-minutes: 40\n" in tier3, "Do not inflate the whole KVM job timeout")
+    need("        api: [31, 35]\n" in tier3, "Keep both real-device API31/35 gates")
+    need("reactivecircus/android-emulator-runner" not in workflow,
+         "Do not restore the unbounded console-based emulator teardown")
+    need("python3 scripts/run_owned_emulator.py --api ${{ matrix.api }}" in tier3 and
+         "set -euo pipefail" in tier3 and "tee build/reports/emulator-runner.log" in tier3,
+         "Owned emulator runner must propagate status and retain lifecycle logs")
+    need('"system-images;android-${{ matrix.api }};google_apis;x86_64"' in tier3,
+         "Install both selected real x86_64 google_apis system images")
+    if runner is None:
+        runner = (ROOT / "scripts/run_owned_emulator.py").read_text()
+    for token in ("start_new_session=True", "os.WNOWAIT", "os.killpg(self.pid, signum)",
+                  "signal.SIGTERM", "signal.SIGKILL", "self.process.wait(timeout=kill_seconds)",
+                  "payload(['bash', 'scripts/run_kvm_tests.sh']", "evidence['tests_exit_code'] = result",
+                  "'cleanup': None", "emulator-lifecycle.json", "'-accel', 'on'", "'-gpu', 'swiftshader_indirect'"):
+        need(token in runner, "Missing real owned-process lifecycle contract: " + token)
+    need("emu kill" not in runner.split('import argparse', 1)[-1],
+         "Teardown must not depend on the hung emulator console")
+    need("scripts/test_owned_emulator.py" in (ROOT / "Makefile").read_text(),
+         "Real host process lifecycle regressions must run in Tier1")
 
     first = kvm.find("-Pandroid.testInstrumentationRunnerArguments.class=com.vinext.tactile.StandaloneVpnGateInstrumentedTest")
     second = kvm.find("-Pandroid.testInstrumentationRunnerArguments.class=com.vinext.tactile.TactileInstrumentedTest")
