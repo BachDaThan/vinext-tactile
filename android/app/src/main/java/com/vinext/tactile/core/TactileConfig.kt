@@ -9,7 +9,7 @@ class TactileConfig(context: Context) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     var masterEnabled: Boolean
-        get() = prefs.getBoolean(KEY_MASTER_ENABLED, true)
+        get() = prefs.getBoolean(KEY_MASTER_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_MASTER_ENABLED, value).apply()
 
     var rippleEnabled: Boolean

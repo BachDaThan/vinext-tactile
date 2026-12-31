@@ -96,6 +96,7 @@ test: all wasm-rules zero-alloc-check verify-assets
 	python3 scripts/test_test_results.py
 	python3 scripts/test_android_results.py
 	python3 scripts/test_release_apks.py
+	python3 scripts/test_workflow_contracts.py
 	@echo "[PASS] Native + Wasm + asset + CI-gate suites: hard_failures=0 skipped=0"
 
 verify-assets: $(BIN_DIR)/pq_sign_tool

@@ -21,7 +21,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.vinext.tactile.core.ThermalTelemetry
 import com.vinext.tactile.gate.*
-import com.vinext.tactile.ui.MainActivity
+import com.vinext.tactile.ui.VpnLauncherActivity
 import com.vinext.tactile.ui.VpnGateActivity
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -89,6 +89,9 @@ class StandaloneVpnGateInstrumentedTest {
 
     @Before fun foregroundFixture() {
         context.getSharedPreferences("vpn_gate_v1", Context.MODE_PRIVATE).edit().clear().commit()
+        // A stored Tactile choice must not become an implicit dependency of direct VPN entries.
+        com.vinext.tactile.core.TactileConfig(context).masterEnabled = true
+        assertVpnDidNotStartTactile()
         shell("input keyevent KEYCODE_WAKEUP")
         shell("wm dismiss-keyguard")
         val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -98,22 +101,41 @@ class StandaloneVpnGateInstrumentedTest {
     }
 
     @Suppress("DEPRECATION")
-    private fun assertNoBackgroundComponents() {
-        val info = context.packageManager.getPackageInfo(context.packageName,
-            PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS or PackageManager.GET_PROVIDERS)
-        assertTrue(info.services.orEmpty().isEmpty())
-        assertTrue(info.receivers.orEmpty().isEmpty())
-        assertTrue(info.providers.orEmpty().isEmpty())
+    private fun assertVpnDidNotStartTactile() {
+        assertFalse("Direct VPN entry must not initialize Tactile", (context.applicationContext as ViNextTactileApp).tactileInitialized)
         val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         assertTrue(manager.getRunningServices(100).none { it.service.packageName == context.packageName })
+        assertFalse(android.provider.Settings.canDrawOverlays(context))
+        assertFalse(com.vinext.tactile.core.ForegroundGameMonitor.hasUsageStatsPermission(context))
+        assertFalse(com.vinext.tactile.core.SubstrateBridgeClient.isPluginInstalled(context))
     }
 
     @Suppress("DEPRECATION")
-    @Test fun installedCoreManifestIsStandaloneAndScoped() {
-        assertNoBackgroundComponents()
-        val permissions = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty().toSet()
-        assertEquals(setOf("android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"), permissions)
-        Log.i("ViNextKvm", "[v230-gate] sdk=${android.os.Build.VERSION.SDK_INT} manifest=no-services/no-receivers/no-providers/no-plugin/no-a11y")
+    @Test fun installedCoreManifestRetainsProtectedTactileAndIndependentVpnEntries() {
+        assertVpnDidNotStartTactile()
+        val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS or PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS or PackageManager.GET_PROVIDERS)
+        assertEquals(setOf("com.vinext.tactile.service.TactileOverlayService", "com.vinext.tactile.service.DischargeTileService"), info.services.orEmpty().map { it.name }.toSet())
+        assertEquals("com.vinext.tactile.permission.SUBSTRATE_BRIDGE", info.receivers.orEmpty().single().permission)
+        assertTrue("No hidden startup provider may initialize runtime", info.providers.orEmpty().isEmpty())
+        val permissions = info.requestedPermissions.orEmpty().toSet()
+        assertEquals(setOf(
+            "com.vinext.tactile.permission.SUBSTRATE_BRIDGE",
+            "android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE",
+            "android.permission.SYSTEM_ALERT_WINDOW", "android.permission.FOREGROUND_SERVICE",
+            "android.permission.FOREGROUND_SERVICE_SPECIAL_USE", "android.permission.POST_NOTIFICATIONS",
+            "android.permission.WAKE_LOCK", "android.permission.VIBRATE", "android.permission.ACCESS_WIFI_STATE",
+            "android.permission.CHANGE_WIFI_STATE", "android.permission.PACKAGE_USAGE_STATS",
+            "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+        ), permissions)
+        assertFalse(permissions.contains("android.permission.QUERY_ALL_PACKAGES"))
+        assertFalse(permissions.contains("android.permission.BIND_ACCESSIBILITY_SERVICE"))
+        val shortcut = context.getSystemService(android.content.pm.ShortcutManager::class.java).manifestShortcuts.single()
+        assertEquals("vpn-launcher", shortcut.id)
+        assertTrue(shortcut.isEnabled)
+        assertEquals(VpnLauncherActivity::class.java.name, shortcut.intent!!.component!!.className)
+        assertEquals(android.content.Intent.ACTION_VIEW, shortcut.intent!!.action)
+        assertVpnDidNotStartTactile()
+        Log.i("ViNextKvm", "[v230-gate] sdk=${android.os.Build.VERSION.SDK_INT} protectedTactileComponents=retained vpnRuntimeStarts=0 no-plugin/no-a11y/no-overlay-grants")
     }
 
     @Test fun hardwareCardReadsOsBatteryAndStartsNoBackgroundComponents() {
@@ -123,7 +145,7 @@ class StandaloneVpnGateInstrumentedTest {
         }
         val target = ProtectedTarget.create("Muse AI", ProtectedTarget.WEB, "https://muse.ai")
         TargetStore(context).save(LauncherSettings(listOf(target)))
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+        ActivityScenario.launch(VpnLauncherActivity::class.java).use { scenario ->
             var populated = false
             await("Stored target did not reach RecyclerView") {
                 scenario.onActivity { activity ->
@@ -135,13 +157,13 @@ class StandaloneVpnGateInstrumentedTest {
                 val text = activity.findViewById<TextView>(R.id.hardware_summary).text.toString()
                 assertTrue(text, text.contains(String.format(Locale.getDefault(), "%.1f°C", expected)))
                 assertNotNull(activity.findViewById<View>(R.id.add_target))
-                assertNoBackgroundComponents()
+                assertVpnDidNotStartTactile()
             }
             shell("input keyevent KEYCODE_HOME")
             await("HOME must stop the launcher Activity") { scenario.state == Lifecycle.State.CREATED }
-            assertNoBackgroundComponents()
+            assertVpnDidNotStartTactile()
         }
-        Log.i("ViNextKvm", "[v230-gate] batteryTemp=$expected hardwareCard=true targets=1 backgroundComponents=0")
+        Log.i("ViNextKvm", "[v230-gate] batteryTemp=$expected hardwareCard=true targets=1 tactileRuntimeStarts=0")
     }
 
     @Test fun unverifiedShortcutStaysLockedEvenWithOverrideAndRealOsBack() {

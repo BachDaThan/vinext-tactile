@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/gate_root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@color/vt_background" android:padding="16dp">
+    <com.google.android.material.card.MaterialCardView android:layout_width="match_parent" android:layout_height="match_parent" app:cardCornerRadius="24dp">
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:layout_width="match_parent" android:layout_height="match_parent"
     android:orientation="vertical" android:padding="16dp">
     <TextView android:id="@+id/gate_title" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:text="@string/gate_title" android:maxLines="2" android:ellipsize="end" android:textAppearance="@style/TextAppearance.Material3.TitleLarge" />
@@ -49,3 +53,5 @@
         style="@style/Widget.Material3.Button.TextButton" android:layout_width="match_parent"
         android:layout_height="wrap_content" android:text="@string/exit_gate" />
 </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+</FrameLayout>

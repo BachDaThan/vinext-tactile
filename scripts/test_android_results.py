@@ -28,9 +28,9 @@ class InventoryTests(unittest.TestCase):
         return [str(path)]
 
     def test_real_source_inventory_matches_deliberate_gates(self):
-        self.assertEqual(check_sources(), {"unit": 197, "instrumented": 8})
-        self.assertEqual(sum(UNIT.values()), 197)
-        self.assertEqual(sum(INSTRUMENTED.values()), 8)
+        self.assertEqual(check_sources(), {"unit": 277, "instrumented": 10, "gate-device": 5, "tactile-device": 5})
+        self.assertEqual(sum(UNIT.values()), 277)
+        self.assertEqual(sum(INSTRUMENTED.values()), 10)
 
     def test_exact_fixture_inventory_is_accepted_for_both_parsers(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -47,7 +47,7 @@ class InventoryTests(unittest.TestCase):
     def test_even_one_skipped_test_remains_failure_with_full_inventory(self):
         with tempfile.TemporaryDirectory() as directory:
             result = verify("unit", self.report(directory, skipped=True))
-            self.assertEqual(result["tests"], 197)
+            self.assertEqual(result["tests"], 277)
             self.assertEqual(result["skipped"], 1)
             self.assertFalse(result["success"])
 
@@ -69,7 +69,7 @@ class InventoryTests(unittest.TestCase):
             self.assertIn("::error::com.vinext.tactile.StandaloneVpnGateInstrumentedTest.fixture_0:", result.stdout)
             self.assertIn("ActualGateFrame.kt:128", result.stdout)
             parsed, _ = json.JSONDecoder().raw_decode(result.stdout)
-            self.assertEqual(parsed["tests"], 8)
+            self.assertEqual(parsed["tests"], 10)
             self.assertEqual(parsed["hard_failures"], 1)
             self.assertEqual(parsed["skipped"], 0)
             self.assertFalse(parsed["success"])

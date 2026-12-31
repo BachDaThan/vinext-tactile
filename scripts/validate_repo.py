@@ -34,60 +34,60 @@ def active(root, tag):
     return [node for node in root.findall(tag) if node.get(TOOLS + "node") != "remove"]
 
 
-def check_standalone_core():
+def check_integrated_core():
+    from verify_release_apks import CORE_ACTIVITIES, CORE_PERMISSIONS, CORE_SERVICES, HELPER_PACKAGES, BRIDGE
     root = ET.parse(ROOT / "android/app/src/main/AndroidManifest.xml").getroot()
     permissions = {n.get(ANDROID + "name") for n in active(root, "uses-permission")}
-    require(permissions == {"android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"},
-            "Core must request only INTERNET + ACCESS_NETWORK_STATE")
-    require(not active(root, "permission"), "Core must not declare a companion IPC permission")
+    require(permissions == CORE_PERMISSIONS, "Core permissions must match the explicit Tactile + VPN contract")
+    declarations = active(root, "permission")
+    require(len(declarations) == 1 and declarations[0].get(ANDROID + "name") == BRIDGE and declarations[0].get(ANDROID + "protectionLevel") == "signature", "Tactile bridge must remain signature-only")
     app = root.find("application")
     require(app is not None, "Missing Core application")
     if app is None:
         return
-    for tag in ("service", "receiver", "provider", "activity-alias"):
-        require(not active(app, tag), f"Core must not register {tag}")
-    require(app.get(ANDROID + "name") is None, "Core must use standard Application, no native/service startup hook")
-    require(app.get(ANDROID + "allowBackup") == "false", "Automatic backup must be disabled")
-    require(app.get(ANDROID + "usesCleartextTraffic") == "false", "Global cleartext must be disabled")
-    require(app.get(ANDROID + "networkSecurityConfig") == "@xml/network_security_config", "Missing scoped network policy")
+    require(app.get(ANDROID + "name") == ".ViNextTactileApp", "Restore lazy Tactile Application")
+    require(not active(app, "provider") and not active(app, "activity-alias"), "No startup providers/aliases")
+    require(app.get(ANDROID + "allowBackup") == "false", "Automatic backup disabled")
+    require(app.get(ANDROID + "usesCleartextTraffic") == "false" and app.get(ANDROID + "networkSecurityConfig") == "@xml/network_security_config", "Scoped cleartext configuration required")
     activities = {n.get(ANDROID + "name"): n for n in active(app, "activity")}
-    require(set(activities) == {".ui.MainActivity", ".ui.VpnGateActivity"}, "Unexpected/missing Core Activity")
-    for name, node in activities.items():
-        require(node.get(ANDROID + "exported") == "true", f"{name}: launcher shortcut export must be explicit")
-        path = ROOT / ("android/app/src/main/java/com/vinext/tactile/" + name[1:].replace(".", "/") + ".kt")
-        require(path.is_file(), f"Missing real activity implementation: {name}")
+    require(set(activities) == set(CORE_ACTIVITIES), "Restore Tactile/probe and retain separate VPN activities")
+    for name, exported in CORE_ACTIVITIES.items():
+        require(activities.get(name) is not None and activities[name].get(ANDROID + "exported") == str(exported).lower(), f"Wrong export: {name}")
+    services = {n.get(ANDROID + "name"): n for n in active(app, "service")}
+    require(set(services) == CORE_SERVICES, "Restore only the original Tactile/Quick Settings services")
+    require(services[".service.TactileOverlayService"].get(ANDROID + "exported") == "false", "Tactile runtime must be private")
+    require(services[".service.DischargeTileService"].get(ANDROID + "permission") == "android.permission.BIND_QUICK_SETTINGS_TILE", "Tile requires system binding permission")
+    receivers = active(app, "receiver")
+    require(len(receivers) == 1 and receivers[0].get(ANDROID + "permission") == BRIDGE, "Emergency receiver requires signature protection")
     query = root.find("queries")
-    require(query is not None, "Missing scoped package queries")
+    require(query is not None and not query.findall("provider"), "Scoped package queries required")
     if query is not None:
-        actions = {n.get(ANDROID + "name") for n in query.iter("action")}
-        categories = {n.get(ANDROID + "name") for n in query.iter("category")}
-        require(actions == {"android.intent.action.MAIN", "android.intent.action.VIEW"}, "Unexpected query actions")
-        require(categories == {"android.intent.category.LAUNCHER", "android.intent.category.BROWSABLE"}, "Queries must scope launcher/browser handlers")
-        require({n.get(ANDROID + "scheme") for n in query.iter("data")} == {"https"}, "Only HTTPS browser query expected")
-        require({n.get(ANDROID + "name") for n in query.findall("package")} == {"ch.protonvpn.android"}, "Only Proton helper package query expected")
-        require(not query.findall("provider"), "No broad provider visibility")
-    config = ET.parse(ROOT / "android/app/src/main/res/xml/network_security_config.xml").getroot()
-    require(config.find("base-config").get("cleartextTrafficPermitted") == "false", "Network default must deny HTTP")
-    domains = config.findall("domain-config")
-    require(len(domains) == 1 and domains[0].get("cleartextTrafficPermitted") == "true" and
-            len(domains[0]) == 1 and domains[0][0].tag == "domain" and domains[0][0].text == "ip-api.com" and
-            domains[0][0].get("includeSubdomains") == "false", "HTTP exception must be exactly ip-api.com")
-    core_dir = ROOT / "android/app/src/main/java"
-    for path in core_dir.rglob("*.kt"):
+        require({n.get(ANDROID + "name") for n in query.findall("package")} == HELPER_PACKAGES, "Optional helper package queries must be exact")
+        require({n.get(ANDROID + "name") for n in query.iter("action")} == {"android.intent.action.MAIN", "android.intent.action.VIEW"}, "Scoped launcher/browser actions")
+    core = ROOT / "android/app/src/main/java/com/vinext/tactile"
+    entry_sources = list((core / "gate").glob("*.kt")) + [core / "ui/VpnGateActivity.kt", core / "ui/VpnLauncherActivity.kt"]
+    for path in entry_sources:
         text = path.read_text()
-        require(not re.search(r"\b(startForegroundService|startService|bindService)\s*\(", text), f"Unexpected Core service operation in {path.name}")
-        require("SubstrateBridgeClient" not in text and "com.vinext.tactile.plugin" not in text, f"Legacy IPC reference in Core {path.name}")
-    gate = (core_dir / "com/vinext/tactile/ui/VpnGateActivity.kt").read_text()
+        require(not re.search(r"\b(startForegroundService|startService|bindService|requestPermissions)\s*\(", text), f"VPN must not start/request Tactile runtime: {path.name}")
+        require("SubstrateBridgeClient" not in text and "TactileOverlayService" not in text and "initializeTactile" not in text, f"No Tactile startup/IPC dependency in {path.name}")
+    application = (core / "ViNextTactileApp.kt").read_text()
+    startup = application.split("override fun onCreate()", 1)[1].split("    }", 1)[0]
+    require("NativeTactileEngine" not in startup and "Service" not in startup, "Application.onCreate must not start native/service")
+    require('getBoolean(KEY_MASTER_ENABLED, false)' in (core / "core/TactileConfig.kt").read_text(), "New installs require explicit Tactile opt-in")
+    main = (core / "ui/MainActivity.kt").read_text()
+    require(all(marker in main for marker in ("DashboardFragment()", "TuningFragment()", "R.id.nav_vpn_gate", "VpnLauncherActivity::class.java")), "Original Tactile home and separate VPN entry required")
+    gate = (core / "ui/VpnGateActivity.kt").read_text()
     for marker in ("setFinishOnTouchOutside(false)", "OnBackPressedCallback(true)", "finishAffinity()", "session.mayOpen", "override fun onPause()", "override fun onStop()"):
-        require(marker in gate, f"Missing gate lifecycle/control: {marker}")
-    http = (core_dir / "com/vinext/tactile/gate/IpCheckClient.kt").read_text()
-    require("network.openConnection(url)" in http, "IP checks must bind to the checked Network")
-    settings = (ROOT / "android/settings.gradle.kts").read_text()
-    require('include(":app")' in settings and 'gradleProperty("includeLegacyPlugin")' in settings,
-            "Default Gradle must be standalone Core; Plugin opt-in only")
-    gradle = (ROOT / "android/app/build.gradle.kts").read_text()
-    require('versionCode = 7' in gradle and 'versionName = "2.3.0"' in gradle, "Core must be 2.3.0/vc7")
-    print("  [core] Standalone source manifest, foreground gate, scoped visibility/HTTP inspected")
+        require(marker in gate, f"Missing gate control: {marker}")
+    require("network.openConnection(url)" in (core / "gate/IpCheckClient.kt").read_text(), "IP checks must use exact checked VPN Network")
+    config = ET.parse(ROOT / "android/app/src/main/res/xml/network_security_config.xml").getroot()
+    domains = config.findall("domain-config")
+    require(config.find("base-config").get("cleartextTrafficPermitted") == "false" and len(domains) == 1 and domains[0].get("cleartextTrafficPermitted") == "true" and len(domains[0]) == 1 and domains[0][0].text == "ip-api.com" and domains[0][0].get("includeSubdomains") == "false", "HTTP exception must remain only ip-api.com")
+    require('include(":app", ":plugin")' in (ROOT / "android/settings.gradle.kts").read_text(), "Build/audit optional companion alongside Core")
+    for module in ("app", "plugin"):
+        gradle = (ROOT / f"android/{module}/build.gradle.kts").read_text()
+        require('versionCode = 8' in gradle and 'versionName = "2.3.1"' in gradle, f"{module} must use new version 2.3.1/vc8")
+    print("  [core] Original Tactile components + independent VPN entry/source permission boundaries inspected")
 
 
 def check_gate_resources():
@@ -111,17 +111,17 @@ def check_gate_resources():
     print("  [ui] Five criteria, disabled confirmation, explicit exits/settings and string/ID references inspected")
 
 
-def check_legacy_plugin():
+def check_plugin():
     manifest = ET.parse(ROOT / "android/plugin/src/main/AndroidManifest.xml").getroot()
     permissions = {n.get(ANDROID + "name") for n in manifest.findall("uses-permission")}
-    require("android.permission.INTERNET" not in permissions, "Archived Plugin must not request INTERNET")
+    require("android.permission.INTERNET" not in permissions, "Optional Tactile Plugin must not request INTERNET")
     declarations = manifest.findall("permission")
     require(any(n.get(ANDROID + "name") == "com.vinext.tactile.permission.SUBSTRATE_BRIDGE" and n.get(ANDROID + "protectionLevel") == "signature" for n in declarations),
-            "Archived Plugin signature boundary must be preserved")
+            "Optional Tactile Plugin signature boundary must be preserved")
     cfg = ET.parse(ROOT / "android/plugin/src/main/res/xml/accessibility_service_config.xml").getroot()
-    require(cfg.get(ANDROID + "canRetrieveWindowContent") == "false", "Archived Plugin must not retrieve window content")
-    require(not any(p.suffix in {".so", ".c", ".cpp"} for p in (ROOT / "android/plugin/src").rglob("*")), "Archived Plugin must have no native code")
-    print("  [archive] Legacy Plugin source restrictions retained (not built/certified here)")
+    require(cfg.get(ANDROID + "canRetrieveWindowContent") == "false", "Optional Tactile Plugin must not retrieve window content")
+    require(not any(p.suffix in {".so", ".c", ".cpp"} for p in (ROOT / "android/plugin/src").rglob("*")), "Optional Tactile Plugin must have no native code")
+    print("  [plugin] Optional companion source restrictions retained (execution audited separately)")
 
 
 def check_native():
@@ -158,8 +158,11 @@ def check_ci_docs_inventory():
     workflow = (ROOT / ".github/workflows/android.yml").read_text()
     for marker in ("KEYSTORE_BASE64", "ViNext-Tactile-Core-release.apk", "check_android_results.py", "check_release_build.sh",
                    "reactivecircus/android-emulator-runner@v2", "softprops/action-gh-release@v2", "publish_release"):
-        require(marker in workflow, f"Missing standalone CI marker {marker}")
-    require(":plugin:" not in workflow and "ViNext-Tactile-GuardPlugin-release.apk" not in workflow, "Default workflow must not build/publish a Plugin APK")
+        require(marker in workflow, f"Missing integrated CI marker {marker}")
+    require(":plugin:assembleDebug" in workflow and "ViNext-Tactile-GuardPlugin-release.apk" in workflow, "Optional companion must be built/audited with restored Tactile")
+    from check_workflow_contracts import check
+    ERRORS.extend(check(workflow, (ROOT / "scripts/run_kvm_tests.sh").read_text(),
+                        (ROOT / "scripts/check_release_build.sh").read_text()))
     try:
         totals = check_sources()
         print(f"  [inventory] Source counts only: unit={totals['unit']}, instrumented={totals['instrumented']}; no tests executed by this check")
@@ -168,7 +171,7 @@ def check_ci_docs_inventory():
 
 
 def main():
-    for function in (check_xml_files, check_standalone_core, check_gate_resources, check_legacy_plugin, check_native, check_ci_docs_inventory):
+    for function in (check_xml_files, check_integrated_core, check_gate_resources, check_plugin, check_native, check_ci_docs_inventory):
         try:
             function()
         except (ET.ParseError, OSError, ValueError, KeyError, AttributeError) as error:

@@ -1,4 +1,16 @@
-# Core standalone — VPN Pre-flight Gate & Shortcut Launcher (v2.3.0)
+# Lịch sử v2.3.0 — VPN Pre-flight Gate & Shortcut Launcher
+
+> **Phạm vi lịch sử, không phải kiến trúc hiện tại.** Việc thay Tactile bằng standalone launcher đã bị người dùng bác bỏ; v2.3.1 khôi phục toàn bộ Tactile và giữ Gate làm subsystem bổ sung. Những đoạn “retired/removed/Core-only/197/8” dưới đây ghi lại phạm vi và kết quả v2.3.0 tại thời điểm đó, **không** cho phép xóa kiểm thử gốc hoặc nghiệm thu bản tích hợp. Xem [v2.3.1 integration record](TACTILE_GATE_INTEGRATION.md).
+
+## Mốc phát hành v2.3.0 đã hoàn tất, giữ nguyên
+
+- Tag/source: `cd79f730e69b6b3a339fd111d9f7a9f686f58074`, package `com.vinext.tactile`, vc7/v2.3.0.
+- [Release công khai](https://github.com/BachDaThan/vinext-tactile/releases/tag/v2.3.0), APK Core duy nhất2,014,099B; GitHub-reported SHA256 `2fd078ec2c196153cb2628d7a2404d16ff10d07e58189915221be11e4fac4faa` (không phải phép hash download độc lập trong sandbox).
+- [Run52872104098, attempt2](https://github.com/BachDaThan/vinext-tactile/actions/runs/52872104098/attempts/2) SUCCESS cùng source: unit197/197, KVM31/35 mỗi API8/8 + card replay39.2°C, audit APK và production signing bằng identity hiện hữu. Attempt1 từng fail Maven429 và API35 focus; một lần retry failed jobs giữ nguyên source đã qua. Không khẳng định retry là sửa nguyên nhân focus.
+- Chấp thuận publish một lần đó đã hoàn tất; **không** cho phép merge/publish v2.3.1. Không sửa/xóa/retarget/reupload tag hoặc APK v2.3.0.
+
+Các phần còn lại là timeline trước các mốc cuối trên; các câu “chưa merge/publish”, “chưa all-green” chỉ áp dụng mốc được nêu tương ứng.
+
 
 ## Quyết định trước triển khai
 

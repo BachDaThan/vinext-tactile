@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Source-only release/phase guard checks; not a CI run or APK/device result."""
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def check(workflow, kvm, audit):
+    errors = []
+
+    def need(condition, message):
+        if not condition:
+            errors.append(message)
+
+    for line in workflow.splitlines():
+        name = re.fullmatch(r"\s*(?:-\s+)?name:\s+(.*)", line)
+        if name:
+            value = name.group(1).strip()
+            need(": " not in value or value.startswith(('"', "'")),
+                 "YAML step/job names containing colon-space must be quoted")
+
+    match = re.search(r"^  release-apk:\n(.*?)(?=^  [\w-]+:\n|\Z)", workflow, re.M | re.S)
+    release = match.group(1) if match else ""
+    need(bool(release), "Missing manual release job")
+    need("        default: false\n" in workflow, "Publication input must default false")
+    need("permissions:\n  contents: read\n" in workflow, "Default token must be read-only")
+    guard = "    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish_release\n"
+    need(guard in release, "Publish requires explicit dispatch + main + affirmative input")
+    need("    needs: [tier1-native-digital-twin, tier2-robolectric, tier3-kvm-emulator]\n" in release,
+         "Release must depend on all three successful tiers")
+    need("continue-on-error" not in workflow, "Required checks cannot be waived")
+    need("      group: release-v231\n      cancel-in-progress: false\n" in release, "Serialize the new release")
+    for token in ("KEYSTORE_BASE64:?Configure existing PKCS12 signing keystore", "KEYSTORE_PASSWORD:?Configure KEYSTORE_PASSWORD",
+                  "KEY_ALIAS:?Configure KEY_ALIAS", "java scripts/verify_keystore.java", "JDK17 requires storePassword == keyPassword"):
+        need(token in release, "Missing existing-key validation: " + token)
+    need("-genkey" not in release and "generate_keystore" not in release, "No production identity generation")
+    need("          tag_name: v2.3.1\n" in release and "refs/tags/v2.3.1" in release and "refs/tags/v2.3.0" not in release,
+         "Only the new version tag may be published")
+    need('          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"\n' in release,
+         "Refuse stale main before publication")
+    need('          test -z "$EXISTING"\n' in release, "Refuse any pre-existing version tag")
+    need("          overwrite_files: false\n" in release, "Published assets must not be overwritten")
+    need("          target_commitish: ${{ github.sha }}\n" in release, "Publish the exact tested source")
+    for text, label in ((workflow, "workflow"), (audit, "audit helper")):
+        need(":app:assembleRelease :plugin:assembleRelease" in text, label + " must build both release APKs")
+        need("verify_release_apks.py --plugin ViNext-Tactile-GuardPlugin-release.apk" in text,
+             label + " must audit both APKs/certificate agreement")
+    need("            ViNext-Tactile-Core-release.apk\n            ViNext-Tactile-GuardPlugin-release.apk\n" in release,
+         "Publish the restored Core and optional companion together")
+    need("cp android/app/src/main/assets/tactile_rules.{wasm,wasm.vnm1,slhdsa.pub} ." in release,
+         "Restored OTA must ship the already-verified bundled assets, not regenerate a trust anchor")
+    for asset in ("tactile_rules.wasm", "tactile_rules.wasm.vnm1", "tactile_rules.slhdsa.pub"):
+        need("            " + asset + "\n" in release, "Missing manual OTA release asset: " + asset)
+    need(":app:assembleDebug :plugin:assembleDebug :app:testDebugUnitTest" in workflow,
+         "Unit tier must build both modules and execute Core tests")
+    need("--suite unit" in workflow and "check_release_build.sh" in workflow, "Exact unit and real APK gates required")
+    need("gh release" not in audit and "action-gh-release" not in audit, "Disposable CI identity must never publish")
+
+    first = kvm.find("-Pandroid.testInstrumentationRunnerArguments.class=com.vinext.tactile.StandaloneVpnGateInstrumentedTest")
+    second = kvm.find("-Pandroid.testInstrumentationRunnerArguments.class=com.vinext.tactile.TactileInstrumentedTest")
+    plugin = kvm.find(":plugin:installDebug")
+    need(0 <= first < plugin < second, "No-grant VPN phase must precede companion installation/Tactile phase")
+    for token in ("appops set com.vinext.tactile SYSTEM_ALERT_WINDOW allow",
+                  "appops set com.vinext.tactile GET_USAGE_STATS allow",
+                  "pm grant com.vinext.tactile android.permission.POST_NOTIFICATIONS",
+                  "settings put secure enabled_accessibility_services com.vinext.tactile.plugin"):
+        need(kvm.find(token) > first, "Tactile grant must not precede no-grant VPN phase: " + token)
+    for suite in ("gate-device", "tactile-device", "instrumented"):
+        need("check_android_results.py --suite " + suite in kvm, "Missing exact device phase report: " + suite)
+    for token in ("capture_phase_xml gate", "capture_phase_xml tactile", "shutil.rmtree(source)",
+                  "#hardwareCardReadsOsBatteryAndStartsNoBackgroundComponents", "#serviceWarnsAt39CWithoutRepeatedPulsesAndSurvivesBackground",
+                  "require_one_replay build/reports/kvm-39c.log", "require_one_replay build/reports/kvm-tactile-39c.log",
+                  "bash scripts/uinput_touch_injector.sh"):
+        need(token in kvm, "Missing isolated/fresh XML or preserved OS scenario: " + token)
+    return errors
+
+
+def main():
+    errors = check((ROOT / ".github/workflows/android.yml").read_text(),
+                   (ROOT / "scripts/run_kvm_tests.sh").read_text(),
+                   (ROOT / "scripts/check_release_build.sh").read_text())
+    if errors:
+        raise SystemExit("\n".join(errors))
+    print("[PASS] Workflow source guards only; no workflow/device/APK executed")
+
+
+if __name__ == "__main__":
+    main()

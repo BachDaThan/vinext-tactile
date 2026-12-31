@@ -14,12 +14,11 @@
         <item name="android:navigationBarColor">@color/vt_surface_card</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>
-    <style name="Theme.ViNextTactile.Gate" parent="Theme.Material3.DayNight.Dialog">
+    <style name="Theme.ViNextTactile.Gate" parent="Theme.ViNextTactile">
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowCloseOnTouchOutside">false</item>
-        <item name="android:windowMinWidthMajor">90%</item>
-        <item name="android:windowMinWidthMinor">94%</item>
+        <item name="android:windowIsFloating">false</item>
     </style>
 </resources>

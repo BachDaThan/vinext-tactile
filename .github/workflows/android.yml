@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_release:
-        description: "Publish standalone Core v2.3.0 from tested main with the existing signing key"
+        description: "Publish Tactile + optional GuardPlugin v2.3.1 from tested main with the existing signing key"
         type: boolean
         required: false
         default: false
@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   tier1-native-digital-twin:
-    name: "Tier 1: standalone contracts + retained C11/BS-11/v220 regressions"
+    name: "Tier 1: Tactile/Gate boundaries + C11/BS-11/v220 regressions"
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -43,7 +43,7 @@ jobs:
           if-no-files-found: error
 
   tier2-robolectric:
-    name: "Tier 2: Core only — JVM HTTP + multi-SDK Robolectric + release APK audit"
+    name: "Tier 2: Tactile + Gate — JVM HTTP + multi-SDK Robolectric + release APK audit"
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -59,19 +59,19 @@ jobs:
         run: bash scripts/setup_android_ci.sh
       - name: Verify existing PKCS12 contract and error handling on JDK17
         run: bash scripts/test_keystore.sh
-      - name: Build standalone Core and execute all unit tests
+      - name: Build Core + optional companion and execute all unit tests
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p build/reports
-          timeout --signal=TERM --kill-after=30s 20m gradle -p android :app:assembleDebug :app:testDebugUnitTest --no-daemon --stacktrace 2>&1 | tee build/reports/tier2.log
+          timeout --signal=TERM --kill-after=30s 20m gradle -p android :app:assembleDebug :plugin:assembleDebug :app:testDebugUnitTest --no-daemon --stacktrace 2>&1 | tee build/reports/tier2.log
       - name: Annotate Android compile/test failures
         if: failure()
         run: python3 scripts/annotate_ci_failure.py build/reports/tier2.log
-      - name: Require exact 197 executions including 96 gate UI cases and 18 JVM cases; skipped is failure
+      - name: Require exact 277 executions, including restored Tactile and independent Gate; skipped is failure
         if: always()
         run: python3 scripts/check_android_results.py --suite unit --out build/reports/tier2.json
-      - name: Audit real standalone release APK with disposable CI-only identity (NO publish)
+      - name: Audit both real release APKs with disposable CI-only identity (NO publish)
         # Audit remains independent after test failures; a failed Tier2 still blocks release.
         if: ${{ !cancelled() }}
         shell: bash
@@ -94,13 +94,13 @@ jobs:
         if: ${{ !cancelled() && hashFiles('android/app/build/outputs/apk/debug/app-debug.apk') != '' }}
         uses: actions/upload-artifact@v4
         with:
-          name: Core-v2.3.0-debug-${{ github.sha }}
+          name: Core-v2.3.1-debug-${{ github.sha }}
           path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
           if-no-files-found: error
 
   tier3-kvm-emulator:
-    name: "Tier 3: KVM API ${{ matrix.api }} — standalone UI + retained JNI"
+    name: "Tier 3: KVM API ${{ matrix.api }} — independent VPN + restored Tactile/JNI"
     runs-on: ubuntu-latest
     needs: [tier1-native-digital-twin]
     timeout-minutes: 40
@@ -131,7 +131,7 @@ jobs:
           test -r /dev/kvm && test -w /dev/kvm
       - name: Install Android SDK and emulator
         run: bash scripts/setup_android_ci.sh emulator platform-tools
-      - name: Real UI/Back/recreation/battery tests without Plugin or privileged app permissions
+      - name: "Two isolated phases: VPN without grants/Plugin, then enabled Tactile + companion"
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api }}
@@ -143,7 +143,7 @@ jobs:
           script: bash scripts/run_kvm_tests.sh
       - name: Annotate KVM build/test failures
         if: failure()
-        run: python3 scripts/annotate_ci_failure.py build/reports/kvm-build.log build/reports/kvm-gradle.log build/reports/kvm-scenario.log build/reports/kvm-39c.log
+        run: python3 scripts/annotate_ci_failure.py build/reports/kvm-build.log build/reports/kvm-gradle.log build/reports/kvm-scenario.log build/reports/kvm-39c.log build/reports/kvm-tactile-gradle.log build/reports/kvm-tactile-39c.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -155,7 +155,7 @@ jobs:
           if-no-files-found: error
 
   release-apk:
-    name: "Manual release v2.3.0 — standalone Core, existing PKCS12 identity"
+    name: "Manual release v2.3.1 — Tactile + optional companion, existing PKCS12 identity"
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish_release
     needs: [tier1-native-digital-twin, tier2-robolectric, tier3-kvm-emulator]
@@ -163,7 +163,7 @@ jobs:
     permissions:
       contents: write
     concurrency:
-      group: release-v230
+      group: release-v231
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -203,39 +203,48 @@ jobs:
             echo "KEY_ALIAS=$KEY_ALIAS"
             echo "KEY_PASSWORD=$KEY_PASSWORD"
           } >> "$GITHUB_ENV"
-      - name: Build and audit the signed standalone Core APK
+      - name: Build and audit both APKs with the same existing identity
         run: |
           set -euo pipefail
-          gradle -p android :app:assembleRelease --no-daemon --stacktrace
+          gradle -p android :app:assembleRelease :plugin:assembleRelease --no-daemon --stacktrace
           cp android/app/build/outputs/apk/release/app-release.apk ViNext-Tactile-Core-release.apk
-          python3 scripts/verify_release_apks.py
-      - name: Refuse a stale main or an existing version tag pointing elsewhere
+          cp android/plugin/build/outputs/apk/release/plugin-release.apk ViNext-Tactile-GuardPlugin-release.apk
+          python3 scripts/verify_release_apks.py --plugin ViNext-Tactile-GuardPlugin-release.apk
+          cp android/app/src/main/assets/tactile_rules.{wasm,wasm.vnm1,slhdsa.pub} .
+      - name: Refuse stale main or any already-existing version tag
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
-          EXISTING="$(git ls-remote origin refs/tags/v2.3.0 | cut -f1)"
-          test -z "$EXISTING" || test "$EXISTING" = "$GITHUB_SHA"
-      - name: Publish only the standalone Core after explicit manual confirmation and all checks
+          EXISTING="$(git ls-remote origin refs/tags/v2.3.1 | cut -f1)"
+          test -z "$EXISTING"
+      - name: Publish new v2.3.1 only after explicit manual confirmation and all checks
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.3.0
-          name: "ViNext VPN Gate v2.3.0 — Standalone Pre-flight & Shortcuts"
+          tag_name: v2.3.1
+          name: "ViNext Tactile v2.3.1 — Tactile restored + independent VPN Gate"
           target_commitish: ${{ github.sha }}
-          files: ViNext-Tactile-Core-release.apk
-          overwrite_files: true
+          files: |
+            ViNext-Tactile-Core-release.apk
+            ViNext-Tactile-GuardPlugin-release.apk
+            tactile_rules.wasm
+            tactile_rules.wasm.vnm1
+            tactile_rules.slhdsa.pub
+          overwrite_files: false
           fail_on_unmatched_files: true
           make_latest: "true"
           prerelease: false
           draft: false
           body: |
-            **Core com.vinext.tactile v2.3.0 (`versionCode = 7`)**
+            **ViNext Tactile Core + optional GuardPlugin 2.3.1 (`versionCode = 8`)**
 
-            - Standalone App/Web shortcut launcher: no required Plugin, Accessibility, background service or broad package enumeration.
-            - Five point-in-time checks: active VPN, requested country allowlist, proxy evidence, non-VN/non-UTC+7 timezone, GPS/network providers off.
-            - Bounded sequential IP fallbacks; unknown proxy is not clean. ip-api.com fallback uses unauthenticated HTTP and is explicitly disclosed.
-            - Narrow, per-screen GPS/unknown-proxy override; known proxy=true, missing VPN, disallowed country/timezone stay blocked.
-            - Validated JSON import/export, preferred browser package, API26+ pinned shortcuts, 60-second result expiry.
-            - This is not a VPN/firewall and cannot guarantee another app's routing or anonymity after launch. See docs/VPN_GATE_UPGRADE.md.
-            - Published manually only after Core APK audit, exact unit inventory and both API31/35 KVM suites pass. Commit `${{ github.sha }}`.
+            - Restores the original Dashboard/shield, Tuning, touch probe, thermal/Auto-Eco, AFK, overlay/service and signature-protected companion paths.
+            - Adds VPN Gate & App/Web shortcuts as an independent screen; direct VPN entries do not initialize/start Tactile or request its special permissions.
+            - New installs opt in to Tactile; existing saved choices are retained. GuardPlugin is optional for Tactile and is never required by Gate.
+            - Publishes the same verified bundled v220 Wasm/capsule/public key for the restored manual OTA path; no generated/rotated trust anchor or claim of new APK VNVC certificates.
+            - Gate retains five point-in-time checks, exact VPN Network, bounded sequential providers, 60-second expiry and fail-closed rechecks.
+            - Unknown proxy is NOT clean. Only GPS/unknown-proxy warnings may be explicitly overridden; known proxy/VPN/country/timezone/IP failures remain blocked.
+            - ip-api.com fallback is unauthenticated HTTP. This app is not a VPN/firewall and cannot guarantee another app's routing/anonymity after launch.
+            - Published manually only after exact unit inventory, both isolated API31/35 KVM phases and audits of both APKs pass. Existing signing identity; commit `${{ github.sha }}`.
+            - Published v2.3.0 tag/APK is not modified. See docs/TACTILE_GATE_INTEGRATION.md for boundaries and verification limitations.
