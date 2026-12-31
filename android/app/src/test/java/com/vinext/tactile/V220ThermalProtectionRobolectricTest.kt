@@ -224,7 +224,7 @@ class V220ThermalProtectionRobolectricTest {
         val notification = shadowOf(manager).getNotification(ThermalWarningNotifier.NOTIFICATION_ID)
         assertNotNull(notification)
         assertTrue(notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("3 phút"))
-        assertEquals("ViNext Tactile v2.2.0 đang bảo vệ", app.getString(R.string.notif_running_title, BuildConfig.VERSION_NAME))
+        assertEquals("ViNext Tactile v${BuildConfig.VERSION_NAME} đang bảo vệ", app.getString(R.string.notif_running_title, BuildConfig.VERSION_NAME))
     }
 
     @Test

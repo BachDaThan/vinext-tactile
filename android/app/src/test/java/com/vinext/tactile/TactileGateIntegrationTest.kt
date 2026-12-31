@@ -169,16 +169,23 @@ class TactileGateIntegrationTest {
         var second: Boolean? = null
         PolarityInversionOverlay.flash33ms(app) { first = it }
         assertNull("First visual pulse must still own its cleanup slot", first)
+        val main = shadowOf(Looper.getMainLooper())
         try {
             PolarityInversionOverlay.flash33ms(app) { second = it }
             assertEquals("Overlapping visual pulse must reject immediately", false, second)
-        } finally { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(40)) }
-        assertEquals(true, first)
-        var next: Boolean? = null
-        PolarityInversionOverlay.flash33ms(app) { next = it }
-        assertNull("Cleanup must release the slot for the next pulse", next)
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(40))
-        assertEquals(true, next)
+            main.idleFor(Duration.ofMillis(32))
+            assertNull("Cleanup must not fire before its deadline", first)
+            main.idleFor(Duration.ofMillis(1))
+            assertEquals("Cleanup must not wait for a paused traversal/frame barrier", true, first)
+            var next: Boolean? = null
+            PolarityInversionOverlay.flash33ms(app) { next = it }
+            assertNull("Cleanup must release the slot for the next pulse", next)
+            main.idleFor(Duration.ofMillis(33))
+            assertEquals(true, next)
+        } finally {
+            // Teardown only, AFTER deadline assertions; never turns failure into PASS.
+            main.idleFor(Duration.ofMillis(200))
+        }
     }
 
     @Test fun disabledSyncStopAndDirectServiceCreationCannotBootstrapTactile() {

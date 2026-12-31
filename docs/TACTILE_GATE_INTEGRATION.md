@@ -93,9 +93,32 @@ Read-only recheck remote: tag `v2.3.0` vẫn trỏ `cd79f730e69b6b3a339fd111d9f7
 
 Các run xanh cũ chỉ chứng nhận source cũ. Người dùng đã chấp thuận tạo PR/chạy một lượt CI cho source khôi phục và merge khi mọi kiểm tra đạt. Không tự retry/rerun/dispatch thêm, không bypass checks; chưa có chấp thuận publish. Không dùng PR5/6 đã merge để chứng nhận hoặc merge source mới.
 
+## 9. PR7 — lượt CI tích hợp đầu tiên, KHÔNG đủ điều kiện merge
+
+[PR7](https://github.com/BachDaThan/vinext-tactile/pull/7), commit `6026c9bc17f798865b0e4a1d10b372658166e26b`, [run52885385175/attempt1](https://github.com/BachDaThan/vinext-tactile/actions/runs/52885385175). Đây là lượt CI mới được người dùng duyệt; đã dùng đủ1/1, không retry/rerun.
+
+| Gate thực chạy trong CI | Kết quả ở commit6026c9b |
+|---|---|
+| Tier1/native/VM/assets/Clang/source guards | **PASS**, job163724109282 |
+| Build Core + Plugin debug / unit277 | Build thành công; **269 PASS,8 FAIL,0 skipped**, exact inventory đủ, job163724108375 **FAIL** |
+| Hai APK release audit, CI identity tạm | **PASS**: Core2,139,388B; Plugin23,537B;2.3.1/vc8, compiled permission/component/NSC/shortcut/signature/4ABI/assets/alignment checks. Không production signing/publish. |
+| KVM API31 | **PASS**, job163724323121:5 Gate không grants/Plugin +5 Tactile; cả hai replay39.2°C và host OS-input/same-PID/foreground checks theo script fail-closed |
+| KVM API35 | **PASS**, job163724323172: cùng đủ10 cases/phases/replays/host checks |
+| Release job | **SKIPPED** đúng manual guard; không tạo tag/release/APK production |
+
+Tám lỗi unit gồm hai nhóm, mỗi nhóm chạy trên4 SDK:
+
+1. `V220ThermalProtectionRobolectricTest.arrheniusWarningIsOneGentlePulseAndNotificationRespectsPermission`: expected hardcode2.2.0, actual đúng2.3.1. Bản sửa pending dùng `BuildConfig.VERSION_NAME` trong expected và vẫn assert toàn chuỗi; không đổi runtime quay về phiên bản cũ.
+2. `TactileGateIntegrationTest.simultaneousPolarityPulsesCannotExceedTheTwoWindowBudget`: completion vẫn null sau40ms. Callback Handler đồng bộ chờ ViewRoot traversal barrier; callback thứ hai lại bắt đầu delay17ms tương đối sau callback đầu bị trễ. Bản sửa pending lên lịch hai asynchronous Message trên main ở start+16/start+33ms và removeViewImmediate trước nhả slot. Test **siết** deadline từ40 xuống33ms, assert chưa hoàn tất ở32ms và pulse trùng phải bị từ chối; teardown200ms chỉ sau assertions, không che failure.
+
+Đối chiếu source [Robolectric4.14.1 ShadowPausedMessageQueue](https://github.com/robolectric/robolectric/blob/robolectric-4.14.1/shadows/framework/src/main/java/org/robolectric/shadows/ShadowPausedMessageQueue.java) chọn asynchronous message khi gặp barrier; [ShadowChoreographer](https://github.com/robolectric/robolectric/blob/robolectric-4.14.1/shadows/framework/src/main/java/org/robolectric/shadows/ShadowChoreographer.java) mô tả paused frame clock. Không tăng timeout hoặc bỏ test để kiếm xanh. Asynchronous ở đây là cơ chế scheduling trong UI của chính app, không bypass Gate/permission/CI/target input policy.
+
+Kết quả CI trên6026c9b không tự chứng nhận bản sửa. Raw run-log download bị EOF ở host artifact ngoài allowlist; kết quả/test identity/stack và APK audit lấy từ completed jobs + structured check annotations, không bịa log tải được. Sau khi nhận báo cáo8 lỗi, người dùng đã duyệt push bản sửa và **thêm đúng một lượt PR CI**; chỉ merge nếu mọi gate đạt. Người dùng cũng đã được thông báo workflow main sẽ tự chạy sau merge theo cấu hình hiện có; không publish.
+
 ## [HLM-CHECKPOINT]
 
-- Code: source khôi phục/tích hợp2.3.1/vc8 trên nhánh Arena cố định, baseline cd79f73; native/JNI/DSL/assets không đổi baseline d373437.
-- Quyết định: Tactile home đầy đủ + VPN entry riêng; config-only Application, lazy Tactile, master opt-in; Gate fail-closed độc lập; Plugin optional install nhưng được build/audit.
-- Đã chạy: portable +51 Python,26 JVM,30 helper/visual-overlay +3 Plugin compile,72-file syntax, source/YAML/shell guards. Android build/unit/KVM/APK audit vẫn BLOCKED, không có production/M51 claim.
-- Tiếp theo theo chấp thuận mới: commit/push, tạo PR từ đúng nhánh, chạy một lượt CI với unit277, cả hai pha/API31,35 và audit hai APK. Chỉ merge khi mọi kiểm tra đạt; nếu fail thì báo đúng lỗi và không tự chi thêm lượt CI. Không publish; v2.3.0 luôn giữ nguyên.
+- Nhánh Arena cố định; PR7 chưa merge; commit đầu6026c9b có CI1FAIL. Bản sửa callback/version assertion được đưa vào commit tiếp theo trên cùng nhánh để chạy lượtCI2 vừa được duyệt.
+- Kiến trúc: đầy đủ Tactile + VPN riêng, config-only/lazy/opt-in; native/JNI/DSL/assets vẫn baseline;2.3.1/vc8.
+- CI1: Tier1PASS, Android build và hai-APK auditPASS, unit269/277 (8FAIL), KVM31/35 đủ10/API và scenariosPASS; releaseSKIPPED. Không mang kết quả này sang chứng nhận commit mới.
+- Bản sửa trướcCI2: portable/source guardsPASS,30 production sources limited-compilePASS,72 Kotlin/KTS syntax0errors. Hai callback main async/deadline chung và immediate removal; test vẫn đủ277, deadline siết32/33ms; notification assert vẫn so toàn chuỗi theo version build.
+- Chấp thuận mới: push bản sửa +1 lượt PR CI, không tự retry; merge chỉ nếu all-green. Main CI có thể tự chạy sau merge theo cấu hình đã thông báo. Không publish; v2.3.0/tag/APK và production identity giữ nguyên. Kết quảCI2/merge được ghi tại PR, không suy từ snapshot trướcCI2 này.

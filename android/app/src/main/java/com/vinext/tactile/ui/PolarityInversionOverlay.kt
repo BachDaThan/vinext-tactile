@@ -6,6 +6,8 @@ import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.View
 import android.view.WindowManager
@@ -67,14 +69,26 @@ object PolarityInversionOverlay {
         }
 
         fun remove(completed: Boolean) {
-            val removed = runCatching { wm.removeView(view) }.isSuccess
+            val removed = runCatching { wm.removeViewImmediate(view) }.isSuccess
             complete(onComplete, completed && removed)
         }
-        // Scheduling requests black for16ms then white for17ms, not a physical
-        // display-timing measurement. The single slot is released only on cleanup.
-        if (!handler.postDelayed({
-            view.setBackgroundColor(Color.WHITE)
-            if (!handler.postDelayed({ remove(true) }, 17L)) remove(false)
-        }, 16L)) remove(false)
+        // Window traversal inserts a synchronization barrier. Visual cleanup must
+        // not wait for that traversal, or start a new17ms delay after a late frame.
+        // Asynchronous messages still run on main, but bypass traversal barriers;
+        // both deadlines are relative to the same start. Not physical timing proof.
+        val start = SystemClock.uptimeMillis()
+        val white = Runnable { view.setBackgroundColor(Color.WHITE) }
+        val cleanup = Runnable {
+            handler.removeCallbacks(white)
+            remove(true)
+        }
+        fun schedule(task: Runnable, at: Long): Boolean = handler.sendMessageAtTime(
+            Message.obtain(handler, task).apply { isAsynchronous = true }, at,
+        )
+        if (!schedule(cleanup, start + 33L)) { remove(false); return }
+        if (!schedule(white, start + 16L)) {
+            handler.removeCallbacks(cleanup)
+            remove(false)
+        }
     }
 }
