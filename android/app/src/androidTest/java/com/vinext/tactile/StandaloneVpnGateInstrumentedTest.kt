@@ -1,0 +1,242 @@
+package com.vinext.tactile
+
+import android.app.ActivityManager
+import android.app.KeyguardManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.PowerManager
+import android.os.SystemClock
+import android.util.Log
+import android.view.InputDevice
+import android.view.KeyCharacterMap
+import android.view.KeyEvent
+import android.view.View
+import android.widget.Button
+import android.widget.TextView
+import androidx.lifecycle.Lifecycle
+import androidx.recyclerview.widget.RecyclerView
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.google.android.material.materialswitch.MaterialSwitch
+import com.vinext.tactile.core.ThermalTelemetry
+import com.vinext.tactile.gate.*
+import com.vinext.tactile.ui.MainActivity
+import com.vinext.tactile.ui.VpnGateActivity
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.util.Locale
+
+/** Real OS UI/preferences/package visibility. No test VPN or fake IP provider grants approval. */
+@RunWith(AndroidJUnit4::class)
+class StandaloneVpnGateInstrumentedTest {
+    private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+    @get:org.junit.Rule val failureReport = KvmFailureReporter()
+    private val context get() = instrumentation.targetContext
+    private val automation get() = instrumentation.uiAutomation
+    private fun await(message: String, condition: () -> Boolean) {
+        val end = SystemClock.elapsedRealtime() + 8_000L
+        while (!condition() && SystemClock.elapsedRealtime() < end) SystemClock.sleep(40L)
+        assertTrue(message, condition())
+    }
+    private fun backKey(action: Int, downTime: Long) = KeyEvent(
+        downTime, SystemClock.uptimeMillis(), action, KeyEvent.KEYCODE_BACK, 0, 0,
+        KeyCharacterMap.VIRTUAL_KEYBOARD, 0,
+        KeyEvent.FLAG_FROM_SYSTEM or KeyEvent.FLAG_VIRTUAL_HARD_KEY, InputDevice.SOURCE_KEYBOARD,
+    )
+
+    private fun shell(command: String) = automation.executeShellCommand(command).use {
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().use { reader -> reader.readText() }
+    }
+
+    private fun awaitFocusedGate(scenario: ActivityScenario<VpnGateActivity>) {
+        try {
+            var focused = false
+            await("Gate window must be resumed and focused before OS Back") {
+                scenario.onActivity { focused = it.hasWindowFocus() && !it.isFinishing }
+                focused && scenario.state == Lifecycle.State.RESUMED
+            }
+        } catch (failure: AssertionError) {
+            // A TestWatcher runs AFTER use{} closes ActivityScenario. Capture the real
+            // focus owner here, before cleanup can replace it with the launcher.
+            runCatching {
+                Log.i("ViNextKvm", "[v230-gate] focus timeout BEFORE scenario teardown: state=${scenario.state}")
+                scenario.onActivity { activity ->
+                    val decor = activity.window.decorView
+                    val attributes = activity.window.attributes
+                    Log.i("ViNextKvm", "[v230-gate] Gate focus=${activity.hasWindowFocus()} finishing=${activity.isFinishing}" +
+                        " attached=${decor.isAttachedToWindow} shown=${decor.isShown} visibility=${decor.windowVisibility}" +
+                        " size=${decor.width}x${decor.height} display=${decor.display?.displayId}" +
+                        " windowType=${attributes.type} flags=0x${Integer.toHexString(attributes.flags)}")
+                }
+                val selectors = mapOf(
+                    "window windows" to Regex("Window #|mCurrentFocus|mFocusedApp|mTopFocusedDisplayId|mViewVisibility=|mHasSurface=|isOnScreen=|mKeyguardShowing|mShowingLockscreen"),
+                    "input" to Regex("FocusedApplications|FocusedWindows|hasFocus=|hasFocus:|focusable=|FocusEvent|Awaited.*Window|mPendingEvent|dispatchEnabled|dispatchFrozen"),
+                    "activity activities" to Regex("topResumedActivity|mResumedActivity|mLastPausedActivity|VpnGateActivity|mFocusedRootTask"),
+                )
+                for ((service, selected) in selectors) {
+                    val summary = shell("dumpsys -t 2 $service").lineSequence()
+                        .filter { selected.containsMatchIn(it) }.take(18).joinToString(" | ") { it.trim() }
+                    Log.i("ViNextKvm", "[v230-gate] BEFORE teardown $service: ${summary.take(1800)}")
+                }
+            }.onFailure { Log.e("ViNextKvm", "[v230-gate] Focus diagnostic failed; original assertion retained", it) }
+            throw failure
+        }
+    }
+
+    @Before fun foregroundFixture() {
+        context.getSharedPreferences("vpn_gate_v1", Context.MODE_PRIVATE).edit().clear().commit()
+        shell("input keyevent KEYCODE_WAKEUP")
+        shell("wm dismiss-keyguard")
+        val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        await("Emulator must be interactive and unlocked") { power.isInteractive && !keyguard.isKeyguardLocked }
+        assertFalse("CI gate tests require no VPN; they must not call live IP services", GateEnvironment.read(context).vpn)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun assertNoBackgroundComponents() {
+        val info = context.packageManager.getPackageInfo(context.packageName,
+            PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS or PackageManager.GET_PROVIDERS)
+        assertTrue(info.services.orEmpty().isEmpty())
+        assertTrue(info.receivers.orEmpty().isEmpty())
+        assertTrue(info.providers.orEmpty().isEmpty())
+        val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        assertTrue(manager.getRunningServices(100).none { it.service.packageName == context.packageName })
+    }
+
+    @Suppress("DEPRECATION")
+    @Test fun installedCoreManifestIsStandaloneAndScoped() {
+        assertNoBackgroundComponents()
+        val permissions = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty().toSet()
+        assertEquals(setOf("android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"), permissions)
+        Log.i("ViNextKvm", "[v230-gate] sdk=${android.os.Build.VERSION.SDK_INT} manifest=no-services/no-receivers/no-providers/no-plugin/no-a11y")
+    }
+
+    @Test fun hardwareCardReadsOsBatteryAndStartsNoBackgroundComponents() {
+        val expected = InstrumentationRegistry.getArguments().getString("expected_temp")?.toFloat() ?: 36.4f
+        await("Host must really inject BatteryManager temperature=$expected") {
+            kotlin.math.abs(ThermalTelemetry.read(context).tempC - expected) < 0.01f
+        }
+        val target = ProtectedTarget.create("Muse AI", ProtectedTarget.WEB, "https://muse.ai")
+        TargetStore(context).save(LauncherSettings(listOf(target)))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            var populated = false
+            await("Stored target did not reach RecyclerView") {
+                scenario.onActivity { activity ->
+                    populated = activity.findViewById<RecyclerView>(R.id.target_list).adapter!!.itemCount == 1
+                }
+                populated
+            }
+            scenario.onActivity { activity ->
+                val text = activity.findViewById<TextView>(R.id.hardware_summary).text.toString()
+                assertTrue(text, text.contains(String.format(Locale.getDefault(), "%.1f°C", expected)))
+                assertNotNull(activity.findViewById<View>(R.id.add_target))
+                assertNoBackgroundComponents()
+            }
+            shell("input keyevent KEYCODE_HOME")
+            await("HOME must stop the launcher Activity") { scenario.state == Lifecycle.State.CREATED }
+            assertNoBackgroundComponents()
+        }
+        Log.i("ViNextKvm", "[v230-gate] batteryTemp=$expected hardwareCard=true targets=1 backgroundComponents=0")
+    }
+
+    @Test fun unverifiedShortcutStaysLockedEvenWithOverrideAndRealOsBack() {
+        val target = ProtectedTarget.create("Settings", ProtectedTarget.APP, "com.android.settings")
+        val intent = TargetLauncher.gateIntent(context, target).putExtra("approved", true).putExtra("skip_gate", true)
+        ActivityScenario.launch<VpnGateActivity>(intent).use { scenario ->
+            awaitFocusedGate(scenario)
+            scenario.onActivity { activity ->
+                activity.findViewById<MaterialSwitch>(R.id.override_warnings).isChecked = true
+                assertFalse(activity.findViewById<Button>(R.id.confirm_open).isEnabled)
+                for (id in listOf(R.id.criterion_vpn, R.id.criterion_country, R.id.criterion_proxy, R.id.criterion_timezone, R.id.criterion_gps))
+                    assertNotNull(activity.findViewById<TextView>(id))
+            }
+            // The two-argument KeyEvent constructor leaves time/source unset; OS
+            // InputDispatcher rejects that stale event before it can reach the gate.
+            val downTime = SystemClock.uptimeMillis()
+            assertTrue("OS rejected a timestamped BACK DOWN", automation.injectInputEvent(backKey(KeyEvent.ACTION_DOWN, downTime), true))
+            assertTrue("OS rejected a timestamped BACK UP", automation.injectInputEvent(backKey(KeyEvent.ACTION_UP, downTime), true))
+            instrumentation.waitForIdleSync()
+            assertEquals(Lifecycle.State.RESUMED, scenario.state)
+            scenario.onActivity { activity ->
+                assertFalse(activity.isFinishing)
+                assertFalse(activity.findViewById<Button>(R.id.confirm_open).isEnabled)
+            }
+        }
+        Log.i("ViNextKvm", "[v230-gate] unverifiedShortcut=blocked overrideCannotBypass=true osBack=blocked")
+    }
+
+    @Test fun recreationAndSettingsReturnNeverRestoreAnOverrideOrApproval() {
+        val target = ProtectedTarget.create("Muse", ProtectedTarget.WEB, "https://muse.ai")
+        ActivityScenario.launch<VpnGateActivity>(TargetLauncher.gateIntent(context, target)).use { scenario ->
+            scenario.onActivity { it.findViewById<MaterialSwitch>(R.id.override_warnings).isChecked = true }
+            scenario.recreate()
+            scenario.onActivity { activity ->
+                assertFalse(activity.findViewById<MaterialSwitch>(R.id.override_warnings).isChecked)
+                assertFalse(activity.findViewById<Button>(R.id.confirm_open).isEnabled)
+            }
+            scenario.moveToState(Lifecycle.State.CREATED)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            scenario.onActivity { activity ->
+                assertFalse(activity.findViewById<MaterialSwitch>(R.id.override_warnings).isChecked)
+                assertFalse(activity.findViewById<Button>(R.id.confirm_open).isEnabled)
+            }
+        }
+    }
+
+    @Test fun backupImportAndShortcutExtrasUseTheSameValidatedTargetOnDevice() {
+        val store = TargetStore(context)
+        val target = ProtectedTarget.create("Muse", ProtectedTarget.WEB, "https://muse.ai", "com.brave.browser")
+        val settings = LauncherSettings(listOf(target), listOf("https://example.com/ip"))
+        store.save(settings)
+        val json = store.exportJson()
+        // Real framework ParcelFileDescriptor + real file bytes. This checks the bounded
+        // SAF IO path, not interoperability with an arbitrary remote DocumentsProvider.
+        val file = java.io.File.createTempFile("gate-backup-", ".json", context.cacheDir)
+        try {
+            val uri = android.net.Uri.fromFile(file)
+            val restored = runBlocking {
+                SafJsonBackup.write(context, uri, json)
+                SafJsonBackup.read(context, uri)
+            }
+            assertEquals(json, restored)
+            assertEquals(settings, store.importJson(restored))
+            file.outputStream().use { it.write(ByteArray(TargetStore.MAX_BYTES + 1) { 32 }) }
+            var oversized = false
+            try { runBlocking { SafJsonBackup.read(context, uri) } }
+            catch (_: IllegalArgumentException) { oversized = true }
+            assertTrue("SAF must reject oversized bytes before import", oversized)
+            file.writeBytes(byteArrayOf(0xc3.toByte(), 0x28))
+            var malformedUtf8 = false
+            try { runBlocking { SafJsonBackup.read(context, uri) } }
+            catch (_: java.nio.charset.CharacterCodingException) { malformedUtf8 = true }
+            assertTrue("Malformed UTF-8 must not be silently replaced", malformedUtf8)
+            // Android's JSON serializer escapes '/', unlike a plain-JVM serializer.
+            // Mutate the actual field rather than silently failing a string replace.
+            val unsafe = org.json.JSONObject(json).apply {
+                getJSONArray("targets").getJSONObject(0).put("target_value", "intent://bypass")
+            }.toString()
+            assertEquals("intent://bypass", org.json.JSONObject(unsafe).getJSONArray("targets")
+                .getJSONObject(0).getString("target_value"))
+            var rejected = false
+            try { store.importJson(unsafe) }
+            catch (_: IllegalArgumentException) { rejected = true }
+            assertTrue("Unsafe imported target must be rejected", rejected)
+            assertEquals(settings, store.load())
+        } finally { file.delete() }
+        val intent = TargetLauncher.gateIntent(context, target)
+        assertEquals(VpnGateActivity::class.java.name, intent.component!!.className)
+        assertEquals("web", intent.getStringExtra("target_type"))
+        assertEquals("https://muse.ai", intent.getStringExtra("target_value"))
+        assertEquals("com.brave.browser", intent.getStringExtra("browser_pkg"))
+        assertEquals(target, ProtectedTarget.fromIntent(intent))
+        val app = ProtectedTarget.create("Settings", ProtectedTarget.APP, "com.android.settings")
+        val appIntent = TargetLauncher.destinationIntent(context, app)
+        assertEquals("com.android.settings", appIntent.component!!.packageName)
+        assertEquals(android.content.Intent.ACTION_MAIN, appIntent.action)
+    }
+}

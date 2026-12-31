@@ -20,7 +20,7 @@ def summarize(patterns, required_classes=(), minimum_tests=1, required_counts=No
         # stdout to compute counts/success, even when it contains pass-like text.
         for output in root.iter("system-out"):
             observations.extend(line.strip()[:1500] for line in (output.text or "").splitlines()
-                                if line.strip().startswith("[v220-overlay] "))
+                                if line.strip().startswith(("[v220-overlay] ", "[v230-gate] ")))
         for case in root.iter("testcase"):
             class_name = case.get("classname", "")
             class_tests[class_name] = class_tests.get(class_name, 0) + 1

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify built artifacts, not just source manifests. Requires SDK build-tools 36."""
+"""Audit the real standalone Core release APK. Legacy Plugin audit is explicit opt-in."""
 import argparse
 import hashlib
 import json
@@ -13,9 +13,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 ANDROID = "http://schemas.android.com/apk/res/android:"
 BRIDGE = "com.vinext.tactile.permission.SUBSTRATE_BRIDGE"
-VERSION_CODE = 6
-VERSION_NAME = "2.2.0"
+VERSION_CODE = 7
+VERSION_NAME = "2.3.0"
 PACKAGES = {"Core": "com.vinext.tactile", "GuardPlugin": "com.vinext.tactile.plugin"}
+VERSIONS = {"Core": (VERSION_CODE, VERSION_NAME), "GuardPlugin": (6, "2.2.0")}
+CORE_PERMISSIONS = {"android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"}
 
 
 def run(tool, *args):
@@ -23,7 +25,7 @@ def run(tool, *args):
 
 
 def xmltree(text):
-    """Read aapt2's indented elements/attributes; never confuse IDs with values."""
+    """Parse aapt2's indented attributes without confusing resource IDs and values."""
     container = ET.Element("dump")
     stack = [(-1, container)]
     for line in text.splitlines():
@@ -33,6 +35,21 @@ def xmltree(text):
             while stack[-1][0] >= indent:
                 stack.pop()
             stack.append((indent, ET.SubElement(stack[-1][1], element.group(2))))
+            continue
+        characters = re.fullmatch(r"(\s*)(C|T): (.*)", line)
+        if characters:
+            if len(stack) == 1 or len(characters.group(1)) <= stack[-1][0]:
+                raise ValueError("aapt2 xmltree has unscoped character data")
+            node = stack[-1][1]
+            raw_text = characters.group(3).strip()
+            if characters.group(2) == "C":
+                value = string_value(raw_text)  # Legacy aapt quoted character data.
+            else:
+                # Current aapt2 Debug::XmlPrinter emits T: 'normalized text'.
+                if not (raw_text.startswith("'") and raw_text.endswith("'") and len(raw_text) >= 2):
+                    raise ValueError("Expected single-quoted aapt2 text")
+                value = raw_text[1:-1]
+            node.text = (node.text or "") + value
             continue
         attribute = re.fullmatch(r"\s*A: ([^\s(=]+)(?:\(0x[0-9a-fA-F]+\))?=(.*)", line)
         if attribute:
@@ -46,7 +63,6 @@ def xmltree(text):
 
 
 def string_value(raw):
-    """The compiled string is authoritative, not the optional Raw annotation."""
     try:
         value, end = json.JSONDecoder().raw_decode(raw)
     except (ValueError, TypeError) as error:
@@ -57,12 +73,24 @@ def string_value(raw):
 
 
 def integer_value(raw):
-    # aapt2 PrettyPrint uses decimal for TYPE_INT_DEC, hex for TYPE_INT_HEX.
     parsed = re.fullmatch(r'(0x[0-9a-fA-F]+|[0-9]+)(?: \(Raw: ".*"\))?', raw)
     if parsed is None:
         raise ValueError(f"Expected aapt2 integer, got {raw!r}")
     value = parsed.group(1)
     return int(value, 16 if value.startswith("0x") else 10)
+
+
+def boolean_value(raw):
+    # NSC attributes have no android resource ID and can remain typed strings.
+    if raw.startswith('"'):
+        value = string_value(raw)
+        if value not in {"true", "false"}:
+            raise ValueError(f"Expected boolean string, got {value!r}")
+        return value == "true"
+    parsed = re.fullmatch(r'(true|false)(?: \(Raw: ".*"\))?', raw)
+    if parsed is None:
+        raise ValueError(f"Expected aapt2 boolean, got {raw!r}")
+    return parsed.group(1) == "true"
 
 
 def verify_manifest(label, dump):
@@ -72,60 +100,123 @@ def verify_manifest(label, dump):
     package = string_value(manifest.get("package", ""))
     code = integer_value(manifest.get(ANDROID + "versionCode", ""))
     name = string_value(manifest.get(ANDROID + "versionName", ""))
-    if package != PACKAGES[label] or code != VERSION_CODE or name != VERSION_NAME:
-        raise ValueError(f"{label}: wrong package/versionCode/versionName: "
-                         f"package={package!r} versionCode={code} versionName={name!r}; "
-                         f"expected {PACKAGES[label]!r}/{VERSION_CODE}/{VERSION_NAME!r}")
-    declarations = [node for node in manifest.findall("permission")
-                    if string_value(node.get(ANDROID + "name", "")) == BRIDGE]
-    uses_bridge = any(string_value(node.get(ANDROID + "name", "")) == BRIDGE
-                      for node in manifest.findall("uses-permission"))
-    if len(declarations) != 1 or not uses_bridge or integer_value(
-            declarations[0].get(ANDROID + "protectionLevel", "")) != 2:
-        raise ValueError(f"{label}: missing signature IPC bridge")
+    if package != PACKAGES[label] or (code, name) != VERSIONS[label]:
+        raise ValueError(f"{label}: wrong package/version: {package!r}/{code}/{name!r}; "
+                         f"expected {PACKAGES[label]!r}/{VERSIONS[label]}")
+    permissions = {string_value(node.get(ANDROID + "name", "")) for node in manifest
+                   if node.tag.startswith("uses-permission")}
+    if label == "Core":
+        sdk = manifest.findall("uses-sdk")
+        if len(sdk) != 1 or integer_value(sdk[0].get(ANDROID + "minSdkVersion", "")) != 26 or integer_value(
+                sdk[0].get(ANDROID + "targetSdkVersion", "")) != 36:
+            raise ValueError("Core must retain minSdk26/targetSdk36")
+        if permissions != CORE_PERMISSIONS or manifest.findall("permission"):
+            raise ValueError("Core must have only INTERNET + ACCESS_NETWORK_STATE and no bridge declaration")
+        applications = manifest.findall("application")
+        if len(applications) != 1:
+            raise ValueError("Core must have one application")
+        app = applications[0]
+        if string_value(app.get(ANDROID + "name", '"android.app.Application"')) != "android.app.Application":
+            raise ValueError("Core must use the standard Application without startup hooks")
+        if boolean_value(app.get(ANDROID + "debuggable", "false")) or boolean_value(app.get(ANDROID + "testOnly", "false")):
+            raise ValueError("Release Core must not be debuggable or test-only")
+        if any(app.findall(tag) for tag in ("service", "receiver", "provider", "activity-alias")):
+            raise ValueError("Core contains a background/aliased component")
+        if boolean_value(app.get(ANDROID + "allowBackup", "")):
+            raise ValueError("Automatic backup must be disabled")
+        if boolean_value(app.get(ANDROID + "usesCleartextTraffic", "")):
+            raise ValueError("Global cleartext must be disabled; use the one scoped NSC exception")
+        if not re.fullmatch(r"@0x[0-9a-fA-F]+", app.get(ANDROID + "networkSecurityConfig", "")):
+            raise ValueError("Core must reference a compiled network security configuration")
+        activities = {}
+        for activity in app.findall("activity"):
+            activity_name = string_value(activity.get(ANDROID + "name", ""))
+            if activity_name.startswith("."):
+                activity_name = package + activity_name
+            if activity_name in activities:
+                raise ValueError("Duplicate activity")
+            activities[activity_name] = activity
+            if not boolean_value(activity.get(ANDROID + "exported", "")):
+                raise ValueError("Launcher and pinned-shortcut gate must be exported explicitly")
+        if set(activities) != {package + ".ui.MainActivity", package + ".ui.VpnGateActivity"}:
+            raise ValueError("Core must contain only MainActivity and VpnGateActivity")
+        gate = activities[package + ".ui.VpnGateActivity"]
+        if not boolean_value(gate.get(ANDROID + "excludeFromRecents", "")):
+            raise ValueError("Gate must not leave an approval-like recent task")
+        filters = activities[package + ".ui.MainActivity"].findall("intent-filter")
+        if len(filters) != 1 or gate.findall("intent-filter") or set(n.tag for n in filters[0]) != {"action", "category"}:
+            raise ValueError("Only MainActivity should have the one launcher filter; shortcuts use explicit Gate intents")
+        for tag, expected in (("action", "android.intent.action.MAIN"), ("category", "android.intent.category.LAUNCHER")):
+            if [string_value(n.get(ANDROID + "name", "")) for n in filters[0].findall(tag)] != [expected]:
+                raise ValueError("MainActivity launcher filter is not exact")
+        queries = manifest.findall("queries")
+        if len(queries) != 1 or queries[0].findall("provider"):
+            raise ValueError("Core must retain scoped launcher/browser visibility")
+        actions = {string_value(n.get(ANDROID + "name", "")) for n in queries[0].iter("action")}
+        schemes = {string_value(n.get(ANDROID + "scheme", "")) for n in queries[0].iter("data")}
+        if actions != {"android.intent.action.MAIN", "android.intent.action.VIEW"} or schemes != {"https"}:
+            raise ValueError("Wrong package visibility queries")
+        packages = {string_value(n.get(ANDROID + "name", "")) for n in queries[0].findall("package")}
+        if packages != {"ch.protonvpn.android"}:
+            raise ValueError("Only the explicit Proton helper package should be queried")
+        categories = {string_value(n.get(ANDROID + "name", "")) for n in queries[0].iter("category")}
+        if categories != {"android.intent.category.LAUNCHER", "android.intent.category.BROWSABLE"}:
+            raise ValueError("Launcher/browser queries must be scoped by category")
+    else:
+        declarations = [node for node in manifest.findall("permission")
+                        if string_value(node.get(ANDROID + "name", "")) == BRIDGE]
+        if len(declarations) != 1 or BRIDGE not in permissions or integer_value(
+                declarations[0].get(ANDROID + "protectionLevel", "")) != 2:
+            raise ValueError("Archived Plugin must preserve its signature-level bridge permission")
+        if "android.permission.INTERNET" in permissions:
+            raise ValueError("Archived Plugin declares INTERNET")
     if label == "Core" and "BIND_ACCESSIBILITY_SERVICE" in dump:
         raise ValueError("Core declares Accessibility binding")
-    if label == "GuardPlugin" and "android.permission.INTERNET" in dump:
-        raise ValueError("Plugin declares INTERNET")
     return dict(package=package, versionCode=code, versionName=name)
 
 
 def verify_window_content(configs):
     services = [node for node in map(xmltree, configs) if node.tag == "accessibility-service"]
-    # TYPE_INT_BOOLEAN is printed as false, not necessarily as numeric 0x0.
-    # Every compiled accessibility config must explicitly prohibit retrieval.
-    if not services or any(not re.fullmatch(r'false(?: \(Raw: ".*"\))?',
-                                           node.get(ANDROID + "canRetrieveWindowContent", ""))
-                           for node in services):
-        raise ValueError("Plugin must retain canRetrieveWindowContent=false in compiled resources")
+    if not services or any(boolean_value(node.get(ANDROID + "canRetrieveWindowContent", "")) for node in services):
+        raise ValueError("Archived Plugin must retain canRetrieveWindowContent=false")
+
+
+def verify_network_security(configs):
+    configs = [node for node in map(xmltree, configs) if node.tag == "network-security-config"]
+    if len(configs) != 1:
+        raise ValueError("Core must have exactly one compiled network-security-config")
+    root = configs[0]
+    if sorted(n.tag for n in root) != ["base-config", "domain-config"]:
+        raise ValueError("Unexpected network security override")
+    base = root.find("base-config")
+    domain = root.find("domain-config")
+    if boolean_value(base.get("cleartextTrafficPermitted", "")) or len(base):
+        raise ValueError("Default transport must be TLS-only with normal trust anchors")
+    if not boolean_value(domain.get("cleartextTrafficPermitted", "")) or [n.tag for n in domain] != ["domain"]:
+        raise ValueError("Only ip-api.com may use cleartext")
+    host = domain[0]
+    # aapt2 character data belongs to this exact domain element, not a sibling.
+    if boolean_value(host.get("includeSubdomains", "")) or host.text != "ip-api.com":
+        raise ValueError("Cleartext exception must be exactly ip-api.com, no subdomains")
 
 
 def save_dump(directory, name, text):
     directory.mkdir(parents=True, exist_ok=True)
     (directory / name).write_text(text)
-    if os.environ.get("GITHUB_ACTIONS"):
-        from annotate_ci_failure import escape
-        evidence = [line.strip() for line in text.splitlines()
-                    if any(key in line for key in ("versionCode", "versionName", "protectionLevel",
-                                                  "canRetrieveWindowContent"))]
-        if evidence:
-            print("::notice::" + escape(f"aapt2 {name}:\n" + "\n".join(evidence)[:6000]))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--core", type=Path, default=ROOT / "ViNext-Tactile-Core-release.apk")
-    parser.add_argument("--plugin", type=Path, default=ROOT / "ViNext-Tactile-GuardPlugin-release.apk")
+    parser.add_argument("--legacy-plugin", type=Path, help="Optional archived v2.2.0 APK; never required by Core")
     parser.add_argument("--build-tools", type=Path,
                         default=Path(os.environ.get("ANDROID_HOME", "")) / "build-tools/36.0.0")
     parser.add_argument("--report-dir", type=Path, default=ROOT / "build/reports/release-apk-audit")
     args = parser.parse_args()
-    aapt = args.build_tools / "aapt2"
-    signer = args.build_tools / "apksigner"
-    align = args.build_tools / "zipalign"
-    certs = []
-    artifacts = []
-    for label, apk in (("Core", args.core), ("GuardPlugin", args.plugin)):
+    aapt, signer, align = (args.build_tools / name for name in ("aapt2", "apksigner", "zipalign"))
+    certs, artifacts = [], []
+    inputs = [("Core", args.core)] + ([("GuardPlugin", args.legacy_plugin)] if args.legacy_plugin else [])
+    for label, apk in inputs:
         manifest = run(aapt, "dump", "xmltree", apk, "--file", "AndroidManifest.xml")
         save_dump(args.report_dir, f"{label}-manifest.txt", manifest)
         metadata = verify_manifest(label, manifest)
@@ -134,39 +225,41 @@ def main():
             if label == "Core":
                 for abi in ("arm64-v8a", "armeabi-v7a", "x86_64", "x86"):
                     if f"lib/{abi}/libvinext_tactile.so" not in names:
-                        raise ValueError(f"Missing {abi}")
+                        raise ValueError(f"Missing retained legacy library for {abi}")
                 for asset in ("tactile_rules.wasm", "tactile_rules.wasm.vnm1", "tactile_rules.slhdsa.pub"):
                     if archive.read(f"assets/{asset}") != (ROOT / "android/app/src/main/assets" / asset).read_bytes():
-                        raise ValueError(f"APK bundled a different {asset} than the released capsule")
+                        raise ValueError(f"APK bundled a different legacy {asset}")
+            elif apk.stat().st_size >= 300_000 or any(name.endswith(".so") for name in names):
+                raise ValueError("Archived Plugin must be <300000 B with no native .so")
+            configs = []
+            for name in names:
+                if name.startswith("res/") and name.endswith(".xml"):
+                    config = run(aapt, "dump", "xmltree", apk, "--file", name)
+                    save_dump(args.report_dir, label + "-" + name.replace("/", "_") + ".txt", config)
+                    configs.append(config)
+            if label == "Core":
+                verify_network_security(configs)
             else:
-                if apk.stat().st_size >= 300_000 or any(name.endswith(".so") for name in names):
-                    raise ValueError("Plugin must be <300000 B with no native .so")
-                configs = []
-                for name in names:
-                    if name.startswith("res/") and name.endswith(".xml"):
-                        config = run(aapt, "dump", "xmltree", apk, "--file", name)
-                        save_dump(args.report_dir, "GuardPlugin-" + name.replace("/", "_") + ".txt", config)
-                        configs.append(config)
                 verify_window_content(configs)
         signed = run(signer, "verify", "--verbose", "--print-certs", apk)
-        certificate = re.search(r'Signer #1 certificate SHA-256 digest:\s*([0-9a-fA-F]+)', signed)
+        certificate = re.search(r'Signer #1 certificate SHA-256 digest:\s*([0-9a-fA-F]{64})', signed)
         if not certificate:
             raise ValueError(f"{label}: no verified signing certificate")
         certs.append(certificate.group(1).lower())
         run(align, "-c", "-P", "16", "4", apk)
         artifacts.append(dict(artifact=apk.name, size_bytes=apk.stat().st_size, **metadata,
                               sha256=hashlib.sha256(apk.read_bytes()).hexdigest()))
-    if certs[0] != certs[1]:
-        raise ValueError("Core and Plugin signing certificates differ")
-    result = dict(artifacts=artifacts, certificate_sha256=certs[0], hard_failures=0, skipped=0)
+    if len(set(certs)) != 1:
+        raise ValueError("Optional archived Plugin and Core certificates differ")
+    result = dict(artifacts=artifacts, certificate_sha256=certs[0], standalone_core=True,
+                  legacy_plugin_audited=bool(args.legacy_plugin), hard_failures=0, skipped=0)
     report = json.dumps(result, indent=2) + "\n"
     (args.report_dir / "result.json").write_text(report)
     print(report, end="")
     if os.environ.get("GITHUB_ACTIONS"):
-        print("::notice::APK audit passed: " + ", ".join(
-              f"{item['artifact']}={item['size_bytes']} B/versionCode={item['versionCode']}/versionName={item['versionName']}"
-              for item in artifacts) +
-              "; same signing cert; Core=4 ABI/no A11y; Plugin=no INTERNET/no native/window content=false; byte-identical v220 assets; hard_failures=0 skipped=0")
+        print("::notice::Real standalone Core APK audit passed: " + ", ".join(
+            f"{a['artifact']}={a['size_bytes']} B/{a['versionName']}/vc{a['versionCode']}" for a in artifacts) +
+            "; no background components/bridge/A11y/broad visibility; scoped HTTP; legacy assets/4ABI/alignment verified; hard_failures=0 skipped=0")
 
 
 if __name__ == "__main__":

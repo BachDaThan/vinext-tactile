@@ -77,7 +77,7 @@ zero-alloc-check:
 	@echo "[PASS] Zero-allocation & anti-cheat static checks passed!"
 
 test: all wasm-rules zero-alloc-check verify-assets
-	@echo "=== [1/6] C11 Core Unit Tests (v2.2.0) ==="
+	@echo "=== [1/6] Retained C11 Core Unit Tests (v2.2.0) ==="
 	./$(BIN_DIR)/test_unit_core
 	@echo "=== [2/6] Faulty-Screen Digital Twin (Tier 1) ==="
 	./$(BIN_DIR)/test_digital_twin
@@ -94,6 +94,7 @@ test: all wasm-rules zero-alloc-check verify-assets
 	@echo "=== Independent WebAssembly Runtime + CI Result Gate Tests ==="
 	node scripts/test_rules.mjs
 	python3 scripts/test_test_results.py
+	python3 scripts/test_android_results.py
 	python3 scripts/test_release_apks.py
 	@echo "[PASS] Native + Wasm + asset + CI-gate suites: hard_failures=0 skipped=0"
 

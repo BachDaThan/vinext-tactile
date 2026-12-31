@@ -1,7 +1,7 @@
 package com.vinext.tactile.core
 
 import android.content.Context
-import android.content.pm.ApplicationInfo
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import java.text.Normalizer
@@ -14,11 +14,7 @@ data class InstalledAppItem(
     val icon: Drawable?,
 )
 
-/**
- * Installed user app catalog & Vietnamese diacritic-insensitive instant fold() search.
- * Follows the exact pre-folded search pattern proven in vinext-voice VoiceCatalog.kt
- * (< 1 ms filtering across hundreds of apps without allocating regexes per keystroke).
- */
+/** Scoped launcher/browser catalog; legacy fold/filter helpers remain independently testable. */
 object InstalledAppCatalog {
 
     private val MARKS_REGEX = Regex("\\p{Mn}+")
@@ -36,7 +32,7 @@ object InstalledAppCatalog {
             .trim()
     }
 
-    /** Instant filter over pre-folded items (< 1 ms). */
+    /** Filter pre-folded labels/packages without re-normalizing the catalog. */
     fun filter(items: List<InstalledAppItem>, query: String): List<InstalledAppItem> {
         val foldedQuery = fold(query.take(80))
         if (foldedQuery.isEmpty()) return items
@@ -47,39 +43,32 @@ object InstalledAppCatalog {
         }
     }
 
-    /** Load launchable user apps sorted alphabetically by display label. */
+    /** Manifest LAUNCHER intent visibility; never enumerate all installed packages. */
+    @Suppress("DEPRECATION")
     fun loadLaunchableApps(context: Context): List<InstalledAppItem> {
         val pm = context.packageManager
-        val selfPkg = context.packageName
-        val apps = runCatching {
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0))
-            } else {
-                @Suppress("DEPRECATION")
-                pm.getInstalledApplications(0)
-            }
-        }.getOrDefault(emptyList())
-
-        return apps.asSequence()
-            .filter { info ->
-                info.packageName != selfPkg &&
-                    info.packageName != SubstrateBridgeClient.PLUGIN_PACKAGE &&
-                    ((info.flags and ApplicationInfo.FLAG_SYSTEM) == 0 ||
-                        pm.getLaunchIntentForPackage(info.packageName) != null)
-            }
+        return pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            .asSequence().filter { it.activityInfo.packageName != context.packageName && it.activityInfo.exported && it.activityInfo.enabled }
             .map { info ->
-                val label = runCatching { pm.getApplicationLabel(info).toString() }
-                    .getOrDefault(info.packageName)
-                val icon = runCatching { pm.getApplicationIcon(info) }.getOrNull()
-                InstalledAppItem(
-                    label = label,
-                    packageName = info.packageName,
-                    foldedSearchText = "${fold(label)} ${fold(info.packageName)}",
-                    icon = icon,
-                )
-            }
-            .distinctBy { it.packageName }
-            .sortedBy { it.foldedSearchText }
-            .toList()
+                val pkg = info.activityInfo.packageName
+                val label = runCatching { info.loadLabel(pm).toString() }.getOrDefault(pkg)
+                InstalledAppItem(label, pkg, "${fold(label)} ${fold(pkg)}", null)
+            }.distinctBy { it.packageName }.sortedBy { it.foldedSearchText }.toList()
     }
+
+    /** Only installed handlers for an HTTPS browser intent are offered. */
+    @Suppress("DEPRECATION")
+    fun browsers(context: Context): List<InstalledAppItem> = context.packageManager.queryIntentActivities(
+        Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://example.com"))
+            .addCategory(Intent.CATEGORY_BROWSABLE), PackageManager.GET_RESOLVED_FILTER or PackageManager.MATCH_DEFAULT_ONLY,
+    ).filter {
+        // Public SDK IntentFilter API: do not rely on hidden ResolveInfo browser fields.
+        val filter = it.filter
+        filter != null && filter.hasDataScheme("https") && filter.countDataAuthorities() == 0 &&
+            it.activityInfo.exported && it.activityInfo.enabled
+    }.map { info ->
+        val pkg = info.activityInfo.packageName
+        val label = runCatching { info.loadLabel(context.packageManager).toString() }.getOrDefault(pkg)
+        InstalledAppItem(label, pkg, fold(label), null)
+    }.distinctBy { it.packageName }.sortedBy { it.foldedSearchText }
 }

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="10dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:padding="12dp"
+        android:orientation="vertical">
+        <TextView android:id="@+id/target_name" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textAppearance="@style/TextAppearance.Material3.TitleMedium" />
+        <TextView android:id="@+id/target_detail" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:maxLines="3" android:ellipsize="end" />
+        <com.google.android.material.button.MaterialButton android:id="@+id/open_target"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/check_and_open" />
+        <com.google.android.material.button.MaterialButton android:id="@+id/pin_target"
+            style="@style/Widget.Material3.Button.TonalButton" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:text="@string/pin_target" />
+        <com.google.android.material.button.MaterialButton android:id="@+id/remove_target"
+            style="@style/Widget.Material3.Button.TextButton" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:text="@string/remove_target" />
+    </LinearLayout>
+</com.google.android.material.card.MaterialCardView>

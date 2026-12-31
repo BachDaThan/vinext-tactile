@@ -1,5 +1,7 @@
 # Kiểm toán nâng cấp ViNext Tactile v2.2.0
 
+> **Historical v2.2.0 audit.** The standalone v2.3.0 launcher retires service/IPC execution paths. This record is not v2.3 APK/CI/device evidence; see [current upgrade record](VPN_GATE_UPGRADE.md).
+
 > **Nguồn trạng thái hiện tại: [checks của PR#5](https://github.com/BachDaThan/vinext-tactile/pull/5/checks).** Mốc cff5a16/run52411350177 đã FAIL ở counter19/22, không dùng run xanh cũ thay kết quả head. Đợt cuối được cấp phép đúng1 vòng mới để kiểm từng receipt OS→View→JNI và insets/state sau wake; kế hoạch, bằng chứng và giới hạn ở đầu báo cáo, kết quả cuối trong mô tả/comment PR#5 để không push thêm gây vòng CI thứ hai. Agent chưa merge main hay phát hành APK.
 
 ## PR#5: đối chiếu từng OS sample với native, vòng cuối được cấp phép

@@ -1,21 +1,23 @@
-# Hardware Profiler & hồ sơ thiết bị v2.2.0
+# HardwareProfiler — passive launcher card (v2.3.0)
 
-`HardwareProfiler.kt` dùng `DisplayManager`/window metrics, tương thích Application/Service context API 26–36. `ThermalTelemetry` đọc pin, dòng điện theo chuẩn µA và xử lý giá trị không hỗ trợ.
+`MainActivity.onResume()` takes a local snapshot with the retained `HardwareProfiler.scan()` helper. The new card shows:
 
-| Thông số | Màn ≤5 điểm | OEM 10 điểm / 120Hz |
-|---|---|---|
-| FIFO ước lượng | 320 B | 1024 B |
-| Dead-band mặc định | 2,6 px | 1,5 px |
-| Beta / tau | 0,012 / 15ms | 0,020 / 15ms |
-| Preheat | **35,8°C** | **37,0°C** |
-| HeatGuard engage | **36,2°C** | **38,5°C** |
-| HeatGuard release | **<35,0°C** | **<36,5°C** |
-| Auto Safe-Null | 1ms, cooldown 18s, không flash | Cùng chính sách |
-| ADPF API30+ | >=0,75 đón đầu, forecast 30s | Cùng chính sách |
-| Auto-Eco | >450mA khi không sạc/ngoài game | Cùng chính sách |
+- battery percentage from Android's sticky BATTERY_CHANGED snapshot;
+- battery temperature (°C), current (µA normalized to mA) and charging state;
+- display dimensions/refresh rate and Android API level.
 
-Số điểm từ Android feature flags chỉ là suy luận. Multi-Touch Probe cho phép lưu số điểm quan sát được; không thể chứng minh đó là giới hạn vật lý bằng một lần đặt thiếu ngón tay. Service áp lại cấu hình native khi số điểm đã lưu thay đổi.
+No broadcast subscription, service, temperature poller, notification, battery exemption or automatic native initialization is started. Opening/resuming the launcher refreshes the card. This is telemetry, not a cooling action. Unsupported OS values are bounded/fallback values in the existing reader, not a physical measurement guarantee.
 
-Galaxy M51 Android 12, pin 7.000mAh, màn thay thế 5 điểm/FIFO 320 B là cấu hình và số liệu người yêu cầu cung cấp. Không có phép đo nhiệt vật lý trên M51 trong sandbox; capacity 7.000mAh không được biến thành lời hứa thời gian làm nguội/tuổi thọ pin. Dòng điện đo là tổng dòng thiết bị, không khẳng định một ứng dụng nền cụ thể gây hao pin.
+## Retained calculations are not active protection
 
-Hiệu ứng tia sáng không phải điều kiện để bộ lọc C11 chạy trên các sự kiện được đưa vào nó. Auto-Eco gỡ view, hủy callback VSync và giữ nguyên preference để khôi phục sau đó. Overlay không chạm không thể tự quan sát/chặn touch của game khác.
+`HardwareProfiler` still supports panel classification from Android feature flags and an explicit probed pointer count for independent native/thermal regressions. It estimates a ≤5-point panel/FIFO320 B versus OEM/FIFO1024 B profile. Feature flags do not prove a screen's physical pointer limit.
+
+The old Multi-Touch Probe UI, dashboard/tuning service hooks, overlay, auto-discharge and 39°C warning service are retired from Core. The new launcher does not apply those presets or a native thermal filter. Legacy heat thresholds (35.8/36.2/<35.0°C versus OEM37/38.5/<36.5°C), ADPF/Q10/math tests remain independent regressions, described historically in `OMEGA_V2_2_0_AUDIT.md`.
+
+The total device battery current cannot attribute drain to one particular app. No current read is used to kill another app or request new permissions.
+
+## Evidence boundary
+
+The API31/35 CI definition injects an emulated sensor and, separately, real Android BatteryManager fixture temperatures via `dumpsys battery`, then asserts the card shows 36.4°C and an independent 39.2°C replay. In [run52864761835 / e10787f](https://github.com/BachDaThan/vinext-tactile/actions/runs/52864761835), API31 passed all8 instrumentation cases and the independent39.2°C replay. API35 completed the36.4°C card case, but another case timed out waiting for Gate window focus (7passed/1failed/0skipped), so its39.2°C replay was not reached. This is not an all-KVM PASS or a physical-phone measurement.
+
+Galaxy M51/Android12/replacement5-point/FIFO320 B is the prior user-specified scenario, not fresh device evidence. No physical M51 thermal/cooling, battery-life, One UI survival or touchscreen-repair result is claimed by this upgrade.
