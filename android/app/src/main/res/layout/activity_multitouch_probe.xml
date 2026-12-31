@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/probe_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/vt_background"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/probe_title"
+        android:textColor="@color/vt_on_surface"
+        android:textSize="20sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/tv_probe_result"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:text="@string/probe_hint"
+        android:textColor="@color/vt_on_surface_variant"
+        android:textSize="14sp" />
+
+    <FrameLayout
+        android:id="@+id/probe_touch_surface"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginVertical="16dp"
+        android:layout_weight="1"
+        android:background="@color/vt_surface_card" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btn_probe_save"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/probe_save" />
+
+</LinearLayout>

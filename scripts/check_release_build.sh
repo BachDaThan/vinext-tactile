@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Standalone Core release audit with disposable CI-only identity. NEVER published.
+# Tactile Core + optional companion release audit with disposable CI-only identity. NEVER published.
 # Production signing uses only the pre-existing repository secret in the manual release job.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -18,6 +18,7 @@ keytool -genkeypair -noprompt -storetype PKCS12 -keystore "$SIGNING_DIR/test.p12
 java scripts/verify_keystore.java "$SIGNING_DIR/test.p12"
 export KEYSTORE_BASE64="$(base64 -w0 "$SIGNING_DIR/test.p12")"
 echo "::add-mask::$KEYSTORE_BASE64"
-gradle -p android :app:assembleRelease --no-daemon --stacktrace
+gradle -p android :app:assembleRelease :plugin:assembleRelease --no-daemon --stacktrace
 cp android/app/build/outputs/apk/release/app-release.apk ViNext-Tactile-Core-release.apk
-python3 scripts/verify_release_apks.py
+cp android/plugin/build/outputs/apk/release/plugin-release.apk ViNext-Tactile-GuardPlugin-release.apk
+python3 scripts/verify_release_apks.py --plugin ViNext-Tactile-GuardPlugin-release.apk

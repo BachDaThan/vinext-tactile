@@ -1,23 +1,30 @@
-# HardwareProfiler — passive launcher card (v2.3.0)
+# HardwareProfiler — hai consumer độc lập (v2.3.1)
 
-`MainActivity.onResume()` takes a local snapshot with the retained `HardwareProfiler.scan()` helper. The new card shows:
+## Tactile
 
-- battery percentage from Android's sticky BATTERY_CHANGED snapshot;
-- battery temperature (°C), current (µA normalized to mA) and charging state;
-- display dimensions/refresh rate and Android API level.
+Main/Dashboard/Tuning và probe đa điểm gốc được phục hồi từ v2.2.0. `HardwareProfiler.scan()` đọc battery/display/feature flags và override pointer count đã lưu để đề xuất profile, không đo điện dung vật lý.
 
-No broadcast subscription, service, temperature poller, notification, battery exemption or automatic native initialization is started. Opening/resuming the launcher refreshes the card. This is telemetry, not a cooling action. Unsupported OS values are bounded/fallback values in the existing reader, not a physical measurement guarantee.
+- Profile ≤5 điểm: FIFO **ước tính**320B, HeatGuard preheat35.8°C/engage36.2°C/release<35°C.
+- Profile OEM: FIFO **ước tính**1024B, preheat37°C/engage38.5°C/release<36.5°C.
+- Feature flags không chứng minh giới hạn pointer vật lý. Probe chỉ lưu sau ít nhất một touch quan sát được; peak phụ thuộc số ngón người dùng đã thử. Không gọi đó là tự động xác minh panel replacement/OEM.
+- Save probe khởi tạo lại engine và áp dụng lại master/features, không tự bật lựa chọn đã tắt.
+- Tactile đã bật dùng service/controller/ADPF/Auto-Eco/cảnh báo nhiệt theo baseline. Native/JNI/DSL/assets không đổi; phần này không bị Gate thay thế hoặc chặn.
 
-## Retained calculations are not active protection
+## VPN launcher
 
-`HardwareProfiler` still supports panel classification from Android feature flags and an explicit probed pointer count for independent native/thermal regressions. It estimates a ≤5-point panel/FIFO320 B versus OEM/FIFO1024 B profile. Feature flags do not prove a screen's physical pointer limit.
+`VpnLauncherActivity.onResume()` chỉ lấy snapshot local: phần trăm pin từ sticky BATTERY_CHANGED, nhiệt độ pin, current µA→mA, charging, kích thước/tần số màn hình và SDK. Không đăng ký subscription hoặc timer/poller.
 
-The old Multi-Touch Probe UI, dashboard/tuning service hooks, overlay, auto-discharge and 39°C warning service are retired from Core. The new launcher does not apply those presets or a native thermal filter. Legacy heat thresholds (35.8/36.2/<35.0°C versus OEM37/38.5/<36.5°C), ADPF/Q10/math tests remain independent regressions, described historically in `OMEGA_V2_2_0_AUDIT.md`.
+`ViNextTactileApp.onCreate` không scan/init native. Direct VPN entry gọi HardwareProfiler nhưng chỉ dùng hằng profile/helper local, không `initializeTactile`, service, overlay, AFK hoặc permission prompt. Saved master=true không làm card kích hoạt Tactile. Nếu người dùng đã chạy Tactile trước đó, card không tự tắt nó.
 
-The total device battery current cannot attribute drain to one particular app. No current read is used to kill another app or request new permissions.
+Battery current là toàn thiết bị, không quy drain cho một app. Unsupported values được reader bound/fallback; không bảo đảm mọi OEM có sensor/ADPF tương ứng hoặc đo đúng tuyệt đối.
 
-## Evidence boundary
+## Kiểm chứng tách biệt
 
-The API31/35 CI definition injects an emulated sensor and, separately, real Android BatteryManager fixture temperatures via `dumpsys battery`, then asserts the card shows 36.4°C and an independent 39.2°C replay. In [run52864761835 / e10787f](https://github.com/BachDaThan/vinext-tactile/actions/runs/52864761835), API31 passed all8 instrumentation cases and the independent39.2°C replay. API35 completed the36.4°C card case, but another case timed out waiting for Gate window focus (7passed/1failed/0skipped), so its39.2°C replay was not reached. This is not an all-KVM PASS or a physical-phone measurement.
+KVM API31/35 được định nghĩa thành hai pha:
 
-Galaxy M51/Android12/replacement5-point/FIFO320 B is the prior user-specified scenario, not fresh device evidence. No physical M51 thermal/cooling, battery-life, One UI survival or touchscreen-repair result is claimed by this upgrade.
+1. **VPN không grants/Plugin:** kiểm card36.4°C + replay39.2°C từ BatteryManager thật trong emulator; assert không Tactile init/service.
+2. **Tactile được bật:** giữ năm instrumented tests gốc, warning-service replay39.2°C, native touch/watchdog/chord/ADPF và host OS-input/foreground/same-PID checks.
+
+`adb emu sensor` không phải BatteryManager; host inject riêng qua `dumpsys battery`. Đây là dữ liệu OS test fixture, không phải phép đo Galaxy M51 thật. Các pha tích hợp chưa chạy chỉ vì script/inventory đã được cập nhật; xem [integration record](TACTILE_GATE_INTEGRATION.md).
+
+Không có kết quả vật lý M51/One UI12/replacement5-point, cải thiện pin/nhiệt, repair touchscreen hoặc giới hạn FIFO mới được suy diễn từ profile hay benchmark host.

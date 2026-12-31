@@ -1,28 +1,43 @@
 package com.vinext.tactile
 
+import android.Manifest
 import android.app.Application
+import android.app.Notification
+import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
+import android.os.Vibrator
 import android.view.MotionEvent
+import android.view.WindowManager
 import androidx.test.core.app.ApplicationProvider
 import com.vinext.tactile.core.BackgroundDrainGuard
 import com.vinext.tactile.core.BatteryThermalWarningGate
 import com.vinext.tactile.core.HeatGuardHysteresis
+import com.vinext.tactile.core.NativeTactileEngine
+import com.vinext.tactile.core.NotificationPermissionGate
 import com.vinext.tactile.core.TactileConfig
 import com.vinext.tactile.core.ThermalHeadroomReader
 import com.vinext.tactile.core.ThermalProtectionController
+import com.vinext.tactile.core.ThermalProtectionState
 import com.vinext.tactile.core.ThermalReading
 import com.vinext.tactile.core.ThermalTelemetry
+import com.vinext.tactile.core.ThermalWarningNotifier
+import com.vinext.tactile.core.ZeroShizukuFlushCoordinator
+import com.vinext.tactile.service.TactileOverlayService
 import com.vinext.tactile.ui.TouchRippleOverlayView
 import org.junit.Assert.*
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -30,12 +45,16 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowChoreographer
 import org.robolectric.shadows.ShadowPowerManager
+import org.robolectric.shadows.ShadowSettings
+import org.robolectric.shadows.ShadowWindowManagerImpl
+import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 
-/** Retained regressions for independent thermal math, ADPF reader and Canvas.
- * v2.2 service scheduling/notifications are retired, not claimed as v2.3 features. */
+/** Only the OS HAL is simulated by Robolectric. All readers, guards, service
+ * scheduling, Canvas/VSync shutdown and notification/vibration code are real. */
 @Implements(PowerManager::class)
 class V220ThermalPowerShadow : ShadowPowerManager() {
     @Implementation(minSdk = 30)
@@ -80,6 +99,7 @@ class V220ThermalProtectionRobolectricTest {
         V220ThermalPowerShadow.horizon = -1
         V220ThermalPowerShadow.sample = Float.NaN
         V220ThermalPowerShadow.throwOnRead = false
+        ZeroShizukuFlushCoordinator.resetAutoCooldownForTest()
     }
 
     @After
@@ -176,7 +196,7 @@ class V220ThermalProtectionRobolectricTest {
     }
 
     @Test
-    fun passiveArrheniusWarningMathRetainsCooldown() {
+    fun arrheniusWarningIsOneGentlePulseAndNotificationRespectsPermission() {
         assertEquals(1f, BatteryThermalWarningGate.agingFactor(25f), 0.00001f)
         assertEquals(2f, BatteryThermalWarningGate.agingFactor(35f), 0.00001f)
         assertEquals(4f, BatteryThermalWarningGate.agingFactor(45f), 0.00001f)
@@ -186,7 +206,25 @@ class V220ThermalProtectionRobolectricTest {
         assertFalse(gate.shouldWarn(39.2f, 179_999L))
         assertFalse(gate.shouldWarn(Float.NaN, 180_000L))
         assertTrue(gate.shouldWarn(39.2f, 180_000L))
-
+        val vibrator = app.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+        shadowOf(vibrator).setHasVibrator(true)
+        if (Build.VERSION.SDK_INT >= 33) {
+            shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+            assertFalse(NotificationPermissionGate.canPost(app))
+            val denied = ThermalWarningNotifier.show(app, 2.7f)
+            assertTrue(denied.vibrationRequested)
+            assertFalse(denied.notificationPosted)
+            shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val delivered = ThermalWarningNotifier.show(app, 2.7f)
+        assertTrue(delivered.vibrationRequested)
+        assertEquals(35L, shadowOf(vibrator).milliseconds)
+        assertTrue(delivered.notificationPosted)
+        val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val notification = shadowOf(manager).getNotification(ThermalWarningNotifier.NOTIFICATION_ID)
+        assertNotNull(notification)
+        assertTrue(notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("3 phút"))
+        assertEquals("ViNext Tactile v${BuildConfig.VERSION_NAME} đang bảo vệ", app.getString(R.string.notif_running_title, BuildConfig.VERSION_NAME))
     }
 
     @Test
@@ -213,4 +251,144 @@ class V220ThermalProtectionRobolectricTest {
         bitmap.recycle()
     }
 
+    @Suppress("DEPRECATION")
+    private fun battery(tempTenths: Int, currentUa: Int) {
+        app.sendStickyBroadcast(Intent(Intent.ACTION_BATTERY_CHANGED)
+            .putExtra(BatteryManager.EXTRA_TEMPERATURE, tempTenths)
+            .putExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_DISCHARGING)
+            .putExtra(BatteryManager.EXTRA_PLUGGED, 0))
+        shadowOf(app.getSystemService(Context.BATTERY_SERVICE) as BatteryManager)
+            .setIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW, currentUa)
+    }
+
+    @Test
+    fun foregroundServiceActuallyRemovesEcoOverlayAndRestoresUserPreference() {
+        val cfg = TactileConfig(app)
+        cfg.detectedMaxPointers = 5
+        cfg.masterEnabled = true
+        cfg.rippleEnabled = true
+        cfg.floatingDischargeEnabled = false
+        cfg.featuresMask = NativeTactileEngine.FEAT_ALL and NativeTactileEngine.FEAT_AFK_GUARD.inv()
+        ShadowSettings.setCanDrawOverlays(true)
+        battery(330, -700_000)
+        val controller = Robolectric.buildService(TactileOverlayService::class.java).create()
+        val service = controller.get()
+        val mainLooper = shadowOf(Looper.getMainLooper())
+        // A single idleFor(48ms) is NOT three display frames. In PAUSED mode a
+        // vsync is a clock-listener event, not necessarily a queued Message.
+        // The final idle can run the poll that calls addView; that new ViewRoot
+        // still needs a subsequent frame to dispatch attachment. Observe each
+        // phase separately, ticking at most 8 real 16ms clock intervals/phase.
+        // Never force attach callbacks or drain the self-reposting service/view.
+        fun awaitFrameState(description: String, ready: () -> Boolean): Int {
+            mainLooper.idle()
+            repeat(8) { frames ->
+                if (ready()) return frames
+                mainLooper.idleFor(Duration.ofMillis(16))
+            }
+            val view = ReflectionHelpers.getField<TouchRippleOverlayView?>(service, "rippleOverlay")
+            assertTrue("$description; sdk=${Build.VERSION.SDK_INT}, nowMs=${SystemClock.uptimeMillis()}, " +
+                "nextVsyncMs=${ShadowChoreographer.getNextVsyncTime()}, " +
+                "polls=${TactileOverlayService.status.thermalPolls}, " +
+                "autoEco=${TactileOverlayService.status.protection?.autoEco}, " +
+                "parent=${view?.parent?.javaClass?.simpleName}, attached=${view?.isAttachedToWindow}, " +
+                "vsync=${view?.isVsyncRunning}", ready())
+            return 8
+        }
+        fun runScheduledPoll(previousPolls: Long): ThermalProtectionState {
+            awaitFrameState("A NEW service poll must run after the window traversal") {
+                TactileOverlayService.status.thermalPolls > previousPolls
+            }
+            return requireNotNull(TactileOverlayService.status.protection) {
+                "Scheduled service poll did not publish protection"
+            }
+        }
+        try {
+            val eco = runScheduledPoll(0L)
+            val wm = requireNotNull(ReflectionHelpers.getField<WindowManager?>(service, "windowManager"))
+            val windows = Shadow.extract<ShadowWindowManagerImpl>(wm)
+            assertTrue(TactileOverlayService.status.running)
+            assertTrue(eco.autoEco)
+            assertEquals(10_000L, eco.pollIntervalMs)
+            assertNull(ReflectionHelpers.getField<TouchRippleOverlayView?>(service, "rippleOverlay"))
+            assertTrue("Eco must unregister its ripple window", windows.views.none { it is TouchRippleOverlayView })
+            assertTrue("Eco must not overwrite the saved preference", cfg.rippleEnabled)
+            var previousPolls = TactileOverlayService.status.thermalPolls
+            battery(330, -100_000)
+            service.onStartCommand(Intent(app, TactileOverlayService::class.java).setAction(TactileOverlayService.ACTION_SYNC), 0, 2)
+            assertFalse(runScheduledPoll(previousPolls).autoEco)
+            val restored = requireNotNull(ReflectionHelpers.getField<TouchRippleOverlayView?>(service, "rippleOverlay"))
+            assertNotNull(restored)
+            assertTrue(restored.renderingEnabled)
+            assertTrue("Eco-off must call production WindowManager.addView", windows.views.contains(restored))
+            assertNotNull("addView must assign the real ViewRoot parent", restored.parent)
+            val attachedBefore = restored.isAttachedToWindow
+            val nextVsyncBefore = ShadowChoreographer.getNextVsyncTime()
+            val attachFrames = awaitFrameState("Restored production view must attach to WindowManager") {
+                restored.isAttachedToWindow
+            }
+            assertTrue("Restored production view must attach to WindowManager", restored.isAttachedToWindow)
+            assertTrue("Restored production view must restart VSync", restored.isVsyncRunning)
+            println("[v220-overlay] sdk=${Build.VERSION.SDK_INT} phase=restored " +
+                "registered=${windows.views.contains(restored)} parent=${restored.parent?.javaClass?.simpleName} " +
+                "attachedBefore=$attachedBefore nextVsyncBeforeMs=$nextVsyncBefore frameSteps=$attachFrames " +
+                "attached=${restored.isAttachedToWindow} vsync=${restored.isVsyncRunning}")
+            previousPolls = TactileOverlayService.status.thermalPolls
+            battery(330, -700_000)
+            service.onStartCommand(Intent(app, TactileOverlayService::class.java).setAction(TactileOverlayService.ACTION_SYNC), 0, 3)
+            assertTrue(runScheduledPoll(previousPolls).autoEco)
+            assertNull(ReflectionHelpers.getField<TouchRippleOverlayView?>(service, "rippleOverlay"))
+            assertFalse("Eco must call production WindowManager.removeView", windows.views.contains(restored))
+            val detachFrames = awaitFrameState("Eco view must actually detach from WindowManager") {
+                !restored.isAttachedToWindow
+            }
+            assertFalse("Removing Eco view must cancel its live frame callback", restored.isVsyncRunning)
+            assertFalse("Eco view must actually detach from WindowManager", restored.isAttachedToWindow)
+            assertTrue(cfg.rippleEnabled)
+            println("[v220-overlay] sdk=${Build.VERSION.SDK_INT} phase=eco-reentered " +
+                "registered=${windows.views.contains(restored)} frameSteps=$detachFrames " +
+                "attached=${restored.isAttachedToWindow} vsync=${restored.isVsyncRunning} " +
+                "preference=${cfg.rippleEnabled}")
+        } finally { controller.destroy() }
+        assertFalse(TactileOverlayService.status.running)
+    }
+
+    @Test
+    fun serviceConsumesOsAdpfForecastWithoutPretendingTemperatureIsHot() {
+        val cfg = TactileConfig(app)
+        cfg.masterEnabled = true
+        cfg.detectedMaxPointers = 5
+        cfg.featuresMask = NativeTactileEngine.FEAT_ALL and NativeTactileEngine.FEAT_AFK_GUARD.inv()
+        battery(330, -100_000)
+        V220ThermalPowerShadow.sample = 0.75f
+        val controller = Robolectric.buildService(TactileOverlayService::class.java).create()
+        try {
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(TactileOverlayService.status.protection!!.heatEngaged)
+            assertEquals(Build.VERSION.SDK_INT >= 30, TactileOverlayService.status.protection!!.predictive)
+            assertEquals(if (Build.VERSION.SDK_INT >= 30) 1L else 0L,
+                TactileOverlayService.status.autoSafeNullRequests)
+            assertEquals(if (Build.VERSION.SDK_INT >= 30) 30 else -1, V220ThermalPowerShadow.horizon)
+        } finally { controller.destroy() }
+    }
+
+    @Test
+    fun serviceUsesMildHeatThresholdAndDoesNotSpamBatteryWarningsAcrossPolls() {
+        val cfg = TactileConfig(app)
+        cfg.masterEnabled = true
+        cfg.detectedMaxPointers = 5
+        cfg.featuresMask = NativeTactileEngine.FEAT_ALL and NativeTactileEngine.FEAT_AFK_GUARD.inv()
+        battery(364, -100_000)
+        val controller = Robolectric.buildService(TactileOverlayService::class.java).create()
+        try {
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(TactileOverlayService.status.protection!!.heatEngaged)
+            assertEquals(1L, TactileOverlayService.status.autoSafeNullRequests)
+            battery(392, -100_000)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(8))
+            assertTrue(TactileOverlayService.status.thermalPolls >= 4L)
+            assertEquals(1L, TactileOverlayService.status.batteryHeatWarnings)
+            assertEquals(1L, TactileOverlayService.status.autoSafeNullRequests)
+        } finally { controller.destroy() }
+    }
 }

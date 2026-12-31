@@ -45,15 +45,16 @@ object InstalledAppCatalog {
 
     /** Manifest LAUNCHER intent visibility; never enumerate all installed packages. */
     @Suppress("DEPRECATION")
-    fun loadLaunchableApps(context: Context): List<InstalledAppItem> {
+    fun loadLaunchableApps(context: Context, loadIcons: Boolean = true): List<InstalledAppItem> {
         val pm = context.packageManager
         return pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-            .asSequence().filter { it.activityInfo.packageName != context.packageName && it.activityInfo.exported && it.activityInfo.enabled }
+            .asSequence().filter { it.activityInfo.packageName != context.packageName && it.activityInfo.packageName != "com.vinext.tactile.plugin" && it.activityInfo.exported && it.activityInfo.enabled }
+            .distinctBy { it.activityInfo.packageName }
             .map { info ->
                 val pkg = info.activityInfo.packageName
                 val label = runCatching { info.loadLabel(pm).toString() }.getOrDefault(pkg)
-                InstalledAppItem(label, pkg, "${fold(label)} ${fold(pkg)}", null)
-            }.distinctBy { it.packageName }.sortedBy { it.foldedSearchText }.toList()
+                InstalledAppItem(label, pkg, "${fold(label)} ${fold(pkg)}", if (loadIcons) runCatching { info.loadIcon(pm) }.getOrNull() else null)
+            }.sortedBy { it.foldedSearchText }.toList()
     }
 
     /** Only installed handlers for an HTTPS browser intent are offered. */

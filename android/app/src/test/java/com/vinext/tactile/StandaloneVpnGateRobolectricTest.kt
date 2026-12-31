@@ -187,13 +187,27 @@ class StandaloneVpnGateRobolectricTest {
         assertEquals(VpnGateActivity::class.java.name, shortcut.intent!!.component!!.className)
         assertEquals(target, ProtectedTarget.fromIntent(shortcut.intent!!))
     }
-    @Test fun manifestHasNoA11yIpcBroadVisibilityOrBackgroundServices() {
-        val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS or PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS)
-        assertTrue(info.services.orEmpty().isEmpty()); assertTrue(info.receivers.orEmpty().isEmpty())
-        assertEquals(setOf("android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"), info.requestedPermissions.orEmpty().toSet())
+    @Test fun vpnEntriesCoexistWithOnlyTheExplicitProtectedTactileComponents() {
+        val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS or PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS or PackageManager.GET_PROVIDERS)
+        assertEquals(setOf("com.vinext.tactile.service.TactileOverlayService", "com.vinext.tactile.service.DischargeTileService"), info.services.orEmpty().map { it.name }.toSet())
+        val emergency = info.receivers.orEmpty().single()
+        assertEquals("com.vinext.tactile.permission.SUBSTRATE_BRIDGE", emergency.permission)
+        assertTrue("No hidden startup provider may initialize runtime", info.providers.orEmpty().isEmpty())
+        val permissions = info.requestedPermissions.orEmpty().toSet()
+        assertEquals(setOf(
+            "com.vinext.tactile.permission.SUBSTRATE_BRIDGE",
+            "android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE",
+            "android.permission.SYSTEM_ALERT_WINDOW", "android.permission.FOREGROUND_SERVICE",
+            "android.permission.FOREGROUND_SERVICE_SPECIAL_USE", "android.permission.POST_NOTIFICATIONS",
+            "android.permission.WAKE_LOCK", "android.permission.VIBRATE", "android.permission.ACCESS_WIFI_STATE",
+            "android.permission.CHANGE_WIFI_STATE", "android.permission.PACKAGE_USAGE_STATS",
+            "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+        ), permissions)
+        assertFalse(permissions.contains("android.permission.QUERY_ALL_PACKAGES"))
+        assertFalse(permissions.contains("android.permission.BIND_ACCESSIBILITY_SERVICE"))
     }
     @Test fun launcherClosesOwnedDialogsWhenNoLongerVisible() {
-        val controller = Robolectric.buildActivity(com.vinext.tactile.ui.MainActivity::class.java).setup()
+        val controller = Robolectric.buildActivity(com.vinext.tactile.ui.VpnLauncherActivity::class.java).setup()
         val activity = controller.get()
         activity.findViewById<android.view.View>(R.id.add_target).performClick()
         val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog()

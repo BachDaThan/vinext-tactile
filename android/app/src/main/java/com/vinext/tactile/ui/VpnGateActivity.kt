@@ -11,7 +11,6 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.View
-import android.view.WindowManager
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -59,7 +58,7 @@ class VpnGateActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setFinishOnTouchOutside(false)
         setContentView(R.layout.activity_vpn_gate)
-        window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, (resources.displayMetrics.heightPixels * 0.9f).toInt())
+        findViewById<View>(R.id.gate_root).fitSystemBars()
         target = ProtectedTarget.fromIntent(intent)
         confirm = findViewById(R.id.confirm_open)
         confirm.isSaveEnabled = false

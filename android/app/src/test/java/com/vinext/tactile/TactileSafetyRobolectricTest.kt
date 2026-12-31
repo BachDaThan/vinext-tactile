@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
 import com.vinext.tactile.core.NativeTactileEngine
+import com.vinext.tactile.core.ShizukuDisplayBridge
 import com.vinext.tactile.core.TactileConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -44,10 +45,11 @@ class TactileSafetyRobolectricTest {
     }
 
     @Test
-    fun legacyPreferencesCannotRegisterBackgroundComponents() {
-        val ctx = ApplicationProvider.getApplicationContext<Context>()
-        TactileConfig(ctx).masterEnabled = true
-        val info = ctx.packageManager.getPackageInfo(ctx.packageName, android.content.pm.PackageManager.GET_SERVICES)
-        assertTrue(info.services.orEmpty().isEmpty())
+    fun shizukuFallbackUsesSoftRollbackWithoutCrash() {
+        var called = false
+        ShizukuDisplayBridge.triggerDischarge(150L) { res ->
+            called = res is ShizukuDisplayBridge.DischargeResult.SoftRollback
+        }
+        assertTrue(called)
     }
 }

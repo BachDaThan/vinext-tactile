@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="vpn-launcher" android:enabled="true" android:icon="@drawable/ic_tab_vpn" android:shortcutShortLabel="@string/vpn_shortcut_short" android:shortcutLongLabel="@string/vpn_shortcut_long">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.vinext.tactile" android:targetClass="com.vinext.tactile.ui.VpnLauncherActivity" />
+    </shortcut>
+</shortcuts>

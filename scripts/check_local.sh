@@ -9,5 +9,5 @@ for tool in java javac gradle; do
     exit 2
   fi
 done
-gradle -p android :app:assembleDebug :app:testDebugUnitTest --no-daemon --stacktrace
+gradle -p android :app:assembleDebug :plugin:assembleDebug :app:testDebugUnitTest --no-daemon --stacktrace
 python3 scripts/check_android_results.py --suite unit --out build/reports/tier2.json

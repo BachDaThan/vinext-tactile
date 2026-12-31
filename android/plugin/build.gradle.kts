@@ -16,8 +16,8 @@ android {
         applicationId = "com.vinext.tactile.plugin"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "2.2.0"
+        versionCode = 8
+        versionName = "2.3.1"
     }
 
     // MUST be signed with the EXACT SAME PKCS12 keystore as :app so

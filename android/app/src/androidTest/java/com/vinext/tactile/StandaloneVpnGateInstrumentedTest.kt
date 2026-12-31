@@ -21,7 +21,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.vinext.tactile.core.ThermalTelemetry
 import com.vinext.tactile.gate.*
-import com.vinext.tactile.ui.MainActivity
+import com.vinext.tactile.ui.VpnLauncherActivity
 import com.vinext.tactile.ui.VpnGateActivity
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -67,20 +67,38 @@ class StandaloneVpnGateInstrumentedTest {
                 scenario.onActivity { activity ->
                     val decor = activity.window.decorView
                     val attributes = activity.window.attributes
+                    val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+                    val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
                     Log.i("ViNextKvm", "[v230-gate] Gate focus=${activity.hasWindowFocus()} finishing=${activity.isFinishing}" +
                         " attached=${decor.isAttachedToWindow} shown=${decor.isShown} visibility=${decor.windowVisibility}" +
-                        " size=${decor.width}x${decor.height} display=${decor.display?.displayId}" +
+                        " size=${decor.width}x${decor.height} display=${decor.display?.displayId} displayState=${decor.display?.state}" +
+                        " interactive=${power.isInteractive} keyguard=${keyguard.isKeyguardLocked}" +
                         " windowType=${attributes.type} flags=0x${Integer.toHexString(attributes.flags)}")
                 }
                 val selectors = mapOf(
-                    "window windows" to Regex("Window #|mCurrentFocus|mFocusedApp|mTopFocusedDisplayId|mViewVisibility=|mHasSurface=|isOnScreen=|mKeyguardShowing|mShowingLockscreen"),
-                    "input" to Regex("FocusedApplications|FocusedWindows|hasFocus=|hasFocus:|focusable=|FocusEvent|Awaited.*Window|mPendingEvent|dispatchEnabled|dispatchFrozen"),
-                    "activity activities" to Regex("topResumedActivity|mResumedActivity|mLastPausedActivity|VpnGateActivity|mFocusedRootTask"),
+                    // Display globals first: the old windows-head truncation kept
+                    // ScreenDecor/Taskbar but dropped mCurrentFocus and the Gate.
+                    "window displays" to Regex("mCurrentFocus|mFocusedApp|mTopFocusedDisplayId|mFocusedRootTask|mSleeping|mDisplayReady|mDisplayFrozen"),
+                    "power" to Regex("mWakefulness=|mIsPowered=|mScreenOffTimeoutSetting=|mUserActivitySummary=|mDisplayPowerRequest=|mHoldingDisplaySuspendBlocker="),
+                    "input" to Regex("FocusedApplications|FocusedWindows|VpnGateActivity|hasFocus=|hasFocus:|focusable=|FocusEvent|Awaited.*Window|mPendingEvent|dispatchEnabled|dispatchFrozen"),
+                    "activity activities" to Regex("topResumedActivity|mResumedActivity|mLastPausedActivity|VpnGateActivity|mFocusedRootTask|InstrumentationActivityInvoker"),
                 )
+                val directory = java.io.File(context.cacheDir, "kvm-gate-focus").apply { mkdirs() }
+                fun dump(service: String): String = shell("dumpsys -t 2 $service").also { text ->
+                    // Full pre-teardown evidence survives logcat/annotation limits.
+                    java.io.File(directory, service.replace(' ', '-') + ".txt").writeText(text)
+                }
                 for ((service, selected) in selectors) {
-                    val summary = shell("dumpsys -t 2 $service").lineSequence()
+                    val summary = dump(service).lineSequence()
                         .filter { selected.containsMatchIn(it) }.take(18).joinToString(" | ") { it.trim() }
                     Log.i("ViNextKvm", "[v230-gate] BEFORE teardown $service: ${summary.take(1800)}")
+                }
+                val windows = dump("window windows")
+                val gateWindow = windows.split(Regex("(?m)(?=^  Window #)"))
+                    .firstOrNull { it.lineSequence().firstOrNull()?.contains("com.vinext.tactile.ui.VpnGateActivity") == true }
+                    ?.replace(Regex("\\s+"), " ") ?: "not listed"
+                gateWindow.take(9_600).chunked(1_600).forEachIndexed { index, text ->
+                    Log.i("ViNextKvm", "[v230-gate] BEFORE teardown GateWindow[$index]: $text")
                 }
             }.onFailure { Log.e("ViNextKvm", "[v230-gate] Focus diagnostic failed; original assertion retained", it) }
             throw failure
@@ -89,6 +107,9 @@ class StandaloneVpnGateInstrumentedTest {
 
     @Before fun foregroundFixture() {
         context.getSharedPreferences("vpn_gate_v1", Context.MODE_PRIVATE).edit().clear().commit()
+        // A stored Tactile choice must not become an implicit dependency of direct VPN entries.
+        com.vinext.tactile.core.TactileConfig(context).masterEnabled = true
+        assertVpnDidNotStartTactile()
         shell("input keyevent KEYCODE_WAKEUP")
         shell("wm dismiss-keyguard")
         val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -98,22 +119,41 @@ class StandaloneVpnGateInstrumentedTest {
     }
 
     @Suppress("DEPRECATION")
-    private fun assertNoBackgroundComponents() {
-        val info = context.packageManager.getPackageInfo(context.packageName,
-            PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS or PackageManager.GET_PROVIDERS)
-        assertTrue(info.services.orEmpty().isEmpty())
-        assertTrue(info.receivers.orEmpty().isEmpty())
-        assertTrue(info.providers.orEmpty().isEmpty())
+    private fun assertVpnDidNotStartTactile() {
+        assertFalse("Direct VPN entry must not initialize Tactile", (context.applicationContext as ViNextTactileApp).tactileInitialized)
         val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         assertTrue(manager.getRunningServices(100).none { it.service.packageName == context.packageName })
+        assertFalse(android.provider.Settings.canDrawOverlays(context))
+        assertFalse(com.vinext.tactile.core.ForegroundGameMonitor.hasUsageStatsPermission(context))
+        assertFalse(com.vinext.tactile.core.SubstrateBridgeClient.isPluginInstalled(context))
     }
 
     @Suppress("DEPRECATION")
-    @Test fun installedCoreManifestIsStandaloneAndScoped() {
-        assertNoBackgroundComponents()
-        val permissions = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty().toSet()
-        assertEquals(setOf("android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"), permissions)
-        Log.i("ViNextKvm", "[v230-gate] sdk=${android.os.Build.VERSION.SDK_INT} manifest=no-services/no-receivers/no-providers/no-plugin/no-a11y")
+    @Test fun installedCoreManifestRetainsProtectedTactileAndIndependentVpnEntries() {
+        assertVpnDidNotStartTactile()
+        val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS or PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS or PackageManager.GET_PROVIDERS)
+        assertEquals(setOf("com.vinext.tactile.service.TactileOverlayService", "com.vinext.tactile.service.DischargeTileService"), info.services.orEmpty().map { it.name }.toSet())
+        assertEquals("com.vinext.tactile.permission.SUBSTRATE_BRIDGE", info.receivers.orEmpty().single().permission)
+        assertTrue("No hidden startup provider may initialize runtime", info.providers.orEmpty().isEmpty())
+        val permissions = info.requestedPermissions.orEmpty().toSet()
+        assertEquals(setOf(
+            "com.vinext.tactile.permission.SUBSTRATE_BRIDGE",
+            "android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE",
+            "android.permission.SYSTEM_ALERT_WINDOW", "android.permission.FOREGROUND_SERVICE",
+            "android.permission.FOREGROUND_SERVICE_SPECIAL_USE", "android.permission.POST_NOTIFICATIONS",
+            "android.permission.WAKE_LOCK", "android.permission.VIBRATE", "android.permission.ACCESS_WIFI_STATE",
+            "android.permission.CHANGE_WIFI_STATE", "android.permission.PACKAGE_USAGE_STATS",
+            "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+        ), permissions)
+        assertFalse(permissions.contains("android.permission.QUERY_ALL_PACKAGES"))
+        assertFalse(permissions.contains("android.permission.BIND_ACCESSIBILITY_SERVICE"))
+        val shortcut = context.getSystemService(android.content.pm.ShortcutManager::class.java).manifestShortcuts.single()
+        assertEquals("vpn-launcher", shortcut.id)
+        assertTrue(shortcut.isEnabled)
+        assertEquals(VpnLauncherActivity::class.java.name, shortcut.intent!!.component!!.className)
+        assertEquals(android.content.Intent.ACTION_VIEW, shortcut.intent!!.action)
+        assertVpnDidNotStartTactile()
+        Log.i("ViNextKvm", "[v230-gate] sdk=${android.os.Build.VERSION.SDK_INT} protectedTactileComponents=retained vpnRuntimeStarts=0 no-plugin/no-a11y/no-overlay-grants")
     }
 
     @Test fun hardwareCardReadsOsBatteryAndStartsNoBackgroundComponents() {
@@ -123,7 +163,7 @@ class StandaloneVpnGateInstrumentedTest {
         }
         val target = ProtectedTarget.create("Muse AI", ProtectedTarget.WEB, "https://muse.ai")
         TargetStore(context).save(LauncherSettings(listOf(target)))
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+        ActivityScenario.launch(VpnLauncherActivity::class.java).useOwnedTask { scenario ->
             var populated = false
             await("Stored target did not reach RecyclerView") {
                 scenario.onActivity { activity ->
@@ -135,19 +175,19 @@ class StandaloneVpnGateInstrumentedTest {
                 val text = activity.findViewById<TextView>(R.id.hardware_summary).text.toString()
                 assertTrue(text, text.contains(String.format(Locale.getDefault(), "%.1f°C", expected)))
                 assertNotNull(activity.findViewById<View>(R.id.add_target))
-                assertNoBackgroundComponents()
+                assertVpnDidNotStartTactile()
             }
             shell("input keyevent KEYCODE_HOME")
             await("HOME must stop the launcher Activity") { scenario.state == Lifecycle.State.CREATED }
-            assertNoBackgroundComponents()
+            assertVpnDidNotStartTactile()
         }
-        Log.i("ViNextKvm", "[v230-gate] batteryTemp=$expected hardwareCard=true targets=1 backgroundComponents=0")
+        Log.i("ViNextKvm", "[v230-gate] batteryTemp=$expected hardwareCard=true targets=1 tactileRuntimeStarts=0")
     }
 
     @Test fun unverifiedShortcutStaysLockedEvenWithOverrideAndRealOsBack() {
         val target = ProtectedTarget.create("Settings", ProtectedTarget.APP, "com.android.settings")
         val intent = TargetLauncher.gateIntent(context, target).putExtra("approved", true).putExtra("skip_gate", true)
-        ActivityScenario.launch<VpnGateActivity>(intent).use { scenario ->
+        ActivityScenario.launch<VpnGateActivity>(intent).useOwnedTask { scenario ->
             awaitFocusedGate(scenario)
             scenario.onActivity { activity ->
                 activity.findViewById<MaterialSwitch>(R.id.override_warnings).isChecked = true
@@ -172,19 +212,35 @@ class StandaloneVpnGateInstrumentedTest {
 
     @Test fun recreationAndSettingsReturnNeverRestoreAnOverrideOrApproval() {
         val target = ProtectedTarget.create("Muse", ProtectedTarget.WEB, "https://muse.ai")
-        ActivityScenario.launch<VpnGateActivity>(TargetLauncher.gateIntent(context, target)).use { scenario ->
+        ActivityScenario.launch<VpnGateActivity>(TargetLauncher.gateIntent(context, target)).useOwnedTask { scenario ->
+            awaitFocusedGate(scenario)
             scenario.onActivity { it.findViewById<MaterialSwitch>(R.id.override_warnings).isChecked = true }
             scenario.recreate()
+            awaitFocusedGate(scenario)
+            scenario.onActivity { activity ->
+                assertFalse(activity.findViewById<MaterialSwitch>(R.id.override_warnings).isChecked)
+                assertFalse(activity.findViewById<Button>(R.id.confirm_open).isEnabled)
+                // Exercise the real production Settings path, not ActivityScenario's
+                // synthetic EmptyActivity stop/resume broadcasts.
+                activity.findViewById<MaterialSwitch>(R.id.override_warnings).isChecked = true
+                activity.findViewById<View>(R.id.open_date_settings).performClick()
+            }
+            await("Real Settings must stop the Gate") { scenario.state == Lifecycle.State.CREATED }
+            await("Date Settings must own the window before OS Back") {
+                shell("dumpsys -t 2 window displays").lineSequence().any {
+                    it.contains("mCurrentFocus=Window{") && it.contains("com.android.settings/")
+                }
+            }
+            val downTime = SystemClock.uptimeMillis()
+            assertTrue("OS rejected Settings BACK DOWN", automation.injectInputEvent(backKey(KeyEvent.ACTION_DOWN, downTime), true))
+            assertTrue("OS rejected Settings BACK UP", automation.injectInputEvent(backKey(KeyEvent.ACTION_UP, downTime), true))
+            instrumentation.waitForIdleSync()
+            awaitFocusedGate(scenario)
             scenario.onActivity { activity ->
                 assertFalse(activity.findViewById<MaterialSwitch>(R.id.override_warnings).isChecked)
                 assertFalse(activity.findViewById<Button>(R.id.confirm_open).isEnabled)
             }
-            scenario.moveToState(Lifecycle.State.CREATED)
-            scenario.moveToState(Lifecycle.State.RESUMED)
-            scenario.onActivity { activity ->
-                assertFalse(activity.findViewById<MaterialSwitch>(R.id.override_warnings).isChecked)
-                assertFalse(activity.findViewById<Button>(R.id.confirm_open).isEnabled)
-            }
+            assertVpnDidNotStartTactile()
         }
     }
 

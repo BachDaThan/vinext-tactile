@@ -2,6 +2,7 @@ package com.vinext.tactile
 
 import android.os.Build
 import com.vinext.tactile.ui.MainActivity
+import com.vinext.tactile.ui.PressureGaugeView
 import org.junit.Assert.assertNotNull
 import org.junit.Before
 import org.junit.Test
@@ -26,13 +27,14 @@ class PressureGaugeAndUiTest {
 
 
     @Test
-    fun mainActivityInflatesStandaloneHardwareCard() {
+    fun mainActivityInflatesDashboardAndGauge() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofMillis(32))
         val activity = controller.get()
-        assertNotNull(activity.findViewById<android.widget.TextView>(R.id.hardware_summary))
-        assertNotNull(activity.findViewById<android.view.View>(R.id.add_target))
-        assertNotNull(activity.findViewById<android.view.View>(R.id.custom_api_settings))
+        val gauge = activity.findViewById<PressureGaugeView>(R.id.pressure_gauge)
+        assertNotNull(gauge)
+        gauge.bufferPressure = 0.65f
+        gauge.icTempC = 39.2f
         controller.pause().stop().destroy()
     }
 }

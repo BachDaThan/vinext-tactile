@@ -20,14 +20,22 @@ UNIT = {PREFIX + name: count for name, count in {
     "StandaloneVpnGateRobolectricTest": 96,
     "TactileSafetyRobolectricTest": 12,
     "V21WasmAndContextTest": 8,
-    "V220ThermalProtectionRobolectricTest": 24,
+    "V220ThermalProtectionRobolectricTest": 36,
     "V2SubstrateAndFoldTest": 12,
+    "ZeroShizukuFlushCoordinatorTest": 12,
+    "TactileGateIntegrationTest": 48,
+    "ReleaseMetadataTest": 4,
+    "OverlayWindowPolicyTest": 4,
 }.items()}
-INSTRUMENTED = {PREFIX + "StandaloneVpnGateInstrumentedTest": 5, PREFIX + "LegacyNativeInstrumentedTest": 3}
-SUITES = {"unit": UNIT, "instrumented": INSTRUMENTED}
+INSTRUMENTED = {PREFIX + "StandaloneVpnGateInstrumentedTest": 5, PREFIX + "TactileInstrumentedTest": 5}
+SUITES = {"unit": UNIT, "instrumented": INSTRUMENTED,
+          "gate-device": {PREFIX + "StandaloneVpnGateInstrumentedTest": 5},
+          "tactile-device": {PREFIX + "TactileInstrumentedTest": 5}}
 PATTERNS = {
     "unit": "android/app/build/test-results/testDebugUnitTest/TEST-*.xml",
-    "instrumented": "android/app/build/outputs/androidTest-results/connected/**/TEST-*.xml",
+    "instrumented": "build/reports/kvm-*-xml/**/TEST-*.xml",
+    "gate-device": "android/app/build/outputs/androidTest-results/connected/**/TEST-*.xml",
+    "tactile-device": "android/app/build/outputs/androidTest-results/connected/**/TEST-*.xml",
 }
 
 
