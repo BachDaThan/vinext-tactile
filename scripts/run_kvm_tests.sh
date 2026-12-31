@@ -35,6 +35,13 @@ report_failure() {
   # Surface test identity + full bounded JUnit stack even when Gradle exits early.
   # The original nonzero exit is preserved; diagnostics never retry or waive a test.
   python3 scripts/check_android_results.py --suite "$ACTIVE_SUITE" --out build/reports/tier3-failed.json || true
+  # Focus assertions capture the failing window BEFORE ActivityScenario cleanup.
+  # Copy those full dumps from the debuggable target; post-teardown dumps below
+  # are complementary, not evidence of the earlier focus owner. No test rerun.
+  for name in window-displays power input activity-activities window-windows; do
+    timeout 10s adb exec-out run-as com.vinext.tactile cat "cache/kvm-gate-focus/$name.txt" \
+      > "build/reports/kvm-before-teardown-$name.txt" 2>&1 || true
+  done
   timeout 10s adb shell dumpsys window windows > build/reports/kvm-window-failure.txt 2>&1 || true
   timeout 10s adb shell dumpsys power > build/reports/kvm-power-failure.txt 2>&1 || true
   timeout 10s adb shell dumpsys activity activities > build/reports/kvm-activity-failure.txt 2>&1 || true

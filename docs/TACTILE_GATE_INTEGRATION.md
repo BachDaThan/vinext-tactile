@@ -1,6 +1,6 @@
 # v2.3.1 — khôi phục Tactile, bổ sung VPN Gate
 
-> **Ảnh chụp bằng chứng local trước CI:** đã khôi phục/tích hợp source; **chưa nghiệm thu Android ở thời điểm lập báo cáo**. Người dùng đã duyệt commit/push, tạo PR mới và **một lượt CI**, chỉ merge khi mọi kiểm tra đạt; không duyệt phát hành. Kết quả CI/merge tiếp theo được ghi tại PR, không suy ra từ bảng local này. Đếm source không phải test PASS.
+> **Trạng thái mới nhất xem mục9–11. Phần1–8 là ảnh chụp bằng chứng local trước CI:** đã khôi phục/tích hợp source; **chưa nghiệm thu Android ở thời điểm lập báo cáo**. Người dùng đã duyệt commit/push, tạo PR mới và **một lượt CI**, chỉ merge khi mọi kiểm tra đạt; không duyệt phát hành. Kết quả CI/merge tiếp theo được ghi tại PR, không suy ra từ bảng local này. Đếm source không phải test PASS.
 
 ## 1. Phạm vi và tính liên tục
 
@@ -115,10 +115,62 @@ Tám lỗi unit gồm hai nhóm, mỗi nhóm chạy trên4 SDK:
 
 Kết quả CI trên6026c9b không tự chứng nhận bản sửa. Raw run-log download bị EOF ở host artifact ngoài allowlist; kết quả/test identity/stack và APK audit lấy từ completed jobs + structured check annotations, không bịa log tải được. Sau khi nhận báo cáo8 lỗi, người dùng đã duyệt push bản sửa và **thêm đúng một lượt PR CI**; chỉ merge nếu mọi gate đạt. Người dùng cũng đã được thông báo workflow main sẽ tự chạy sau merge theo cấu hình hiện có; không publish.
 
+## 10. PR7 — CI2 sửa unit đạt, API35 focus vẫn chặn merge
+
+Người dùng duyệt thêm đúng1 lượt PR CI, không retry, chỉ merge nếu all-green. Bản sửa được push fast-forward thành commit `99a98ba5b5e518e220ee9e5cf1ab67dc279bafde` trên cùng nhánh. Lượt [52895587534/attempt1](https://github.com/BachDaThan/vinext-tactile/actions/runs/52895587534) hoàn tất **FAILURE**.
+
+| Gate | Kết quả đúng commit99a98ba |
+|---|---|
+| Tier1 | **PASS**, job163757851872 |
+| Build Core + Plugin, unit inventory | **277/277 PASS,0 failures,0 skipped**, job163757852301. Hai nhóm8 lỗi của CI1 đã qua regression đầy đủ; không giảm277 executions. |
+| Hai-APK release audit trong Tier2 | **PASS**, Core2,139,388B và Plugin23,537B;2.3.1/vc8; compiled permission/component/NSC/shortcut/certificate/4ABI/assets/alignment checks; CI-only identity, không publish |
+| KVM API31 | **PASS**, job163757979325:5 Gate +5 Tactile, exact combined10/10, replays/host scenarios theo script |
+| KVM API35 | **FAIL**, job163757979348: pha Gate4/5,0 skipped; `unverifiedShortcutStaysLockedEvenWithOverrideAndRealOsBack` không có focus. Pha Tactile/replays/host API35 **KHÔNG CHẠY** vì script dừng đúng lỗi pha1. Không mang API35 xanh của CI1 sang tính PASS cho source mới. |
+| Release | **SKIPPED** theo manual guard, job163760319337 |
+
+Bằng chứng failure trước teardown: scenario `RESUMED`, decor attached/shown/visibility0,1080×2400; `hasWindowFocus=false`, finishing=false, windowType1, flags0x81810100; InputDispatcher có `FocusedWindows:<none>`. Assertion8s tại `awaitFocusedGate` vẫn được giữ nguyên. Chưa chứng minh nguyên nhân gốc của lỗi focus chập chờn; không gọi nó là đã sửa chỉ vì CI1 từng xanh. Không ép focus/launch lại/increase-timeout/bỏ OS Back assertion để che lỗi.
+
+Metadata checkout đã bị tái tạo ở base1dd1e82 sau bước xác nhận, khiến một lần push bị từ chối non-fast-forward. Đã fetch remote6026c9b, kiểm staged tree chỉ khác đúng3 code/test fixes + báo cáo, dựng lại **unpublished** commit với parent đúng và xác nhận tree hash trước/sau y nguyên. Push99a98ba là fast-forward; không hard-reset, không force-push/checkout/source overwrite và không tạo/đổi nhánh. Lần push bị từ chối không kích hoạt thêm CI.
+
+Hai lượt PR CI được duyệt riêng đã dùng hết; không tự rerun/dispatch. **PR7 chưa merge**, không forced/admin/auto merge. Sau báo cáo CI2, người dùng yêu cầu rõ “coi rồi fix ... đưa lên nhánh để nó chạy test lại”: đã có ủy quyền cho bản sửa + lượt CI tiếp theo ở mục11; không hỏi lặp lại quyền này. Không duyệt retry tùy ý, bypass hoặc publication; v2.3.0 và production identity không bị đổi.
+
+## 11. Bản sửa isolation cửa sổ cho lượt CI tiếp theo
+
+**Phát hiện có bằng chứng source:** [AndroidX Test core1.6.1 — InstrumentationActivityInvoker](https://github.com/android/android-test/blob/axt_06_26_2024/core/java/androidx/test/core/app/InstrumentationActivityInvoker.java) luôn mở `EmptyActivity` trong `finishActivity()`, rồi gửi broadcast đóng facilitator bất đồng bộ. `ActivityScenario.close()` chờ Activity đích DESTROYED, **không chờ task/window facilitator đóng hẳn**; `RESUMED` của ca sau cũng không bảo đảm focus. Ca “Settings return” trước đây thực ra dùng chính EmptyActivity qua `moveToState`, không mở Settings thật. [Upstream commit ea2ea816](https://github.com/android/android-test/commit/ea2ea816594180ed12155d60f297d16864818f43) đã bỏ đường teardown EmptyActivity trên API30+, giữ cho API≤29. Đây là bằng chứng về đường teardown cần sửa, **chưa đủ chứng minh nó là nguyên nhân duy nhất của focus timeout CI2**.
+
+Bản sửa nằm trong **androidTest/CI diagnostics**, không đổi focus flags/theme/approval/runtime của app:
+
+- `useOwnedTask`: chỉ được remove khi `isTaskRoot` (fixture launch NEW_TASK|CLEAR_TASK); `finishAndRemoveTask()` trên main, chờ **DESTROYED + decor detached + task ID không còn trong appTasks** trong8s rồi mới đóng Scenario/unregister lifecycle observer. Kiểm tra cleanup thất bại vẫn làm test đỏ; nested `use` giữ nguyên lỗi test chính và suppressed cleanup errors. Không focus forcing, relaunch, retry hay tăng focus timeout.
+- Cả ba Scenario của pha Gate dùng owned cleanup, gồm cả launcher đã HOME. Ca recreation vẫn assert override/approval reset; thêm focus assertions trước/sau recreate và sau quay lại. Sau đó bấm đúng nút Date Settings của production, chờ Settings giữ focus, gửi **OS BACK DOWN/UP thật**, rồi kiểm Gate trở lại RESUMED/focused và không khôi phục override/approval, không start Tactile. Không thay OS Back bằng callback.
+- Diagnostic focus trước teardown bổ sung display/power/keyguard, lấy đúng block GateWindow thay vì chỉ18 dòng SystemUI đầu; full dumps lưu vào app cache và copy vào artifact khi lỗi. Tóm tắt chia nhỏ để không mất trường do logcat4KB/annotation2KB. Không coi dump sau cleanup là owner trước failure.
+
+Diff cốt lõi (không phải toàn patch):
+
+```diff
+-ActivityScenario.launch<VpnGateActivity>(intent).use { scenario ->
++ActivityScenario.launch<VpnGateActivity>(intent).useOwnedTask { scenario ->
+     awaitFocusedGate(scenario) // vẫn8s, phải có focus thật
+-scenario.moveToState(Lifecycle.State.CREATED)
+-scenario.moveToState(Lifecycle.State.RESUMED)
++// Bấm open_date_settings → đợi Settings focus → OS BACK DOWN/UP
++awaitFocusedGate(scenario)
+```
+
+| Kiểm tra mới thực chạy local | Kết quả và giới hạn |
+|---|---|
+| `make validate` | **PASS source-only**,33 XML/18 JNI, exact277 unit +10 instrumented source counts, không phải Android execution |
+| `make test` | **PASS** native/C11/C++/BS1–11/Wasm/assets, Node3962, Python51; không phải đo M51 hoặc kiểm window focus |
+| Kotlin2.1 PSI/JRE17 | **73 Kotlin/Gradle files,0 parser errors**; không resolve AndroidX/R, không compile APK |
+| Shell/diff + production diff | `bash -n`, `git diff --check` **PASS**; production/native/Plugin không đổi so với99a98ba |
+| Android/KVM local | **BLOCKED/exit2**, thiếu system Java/Gradle/SDK/ADB; JRE chỉ dùng cho PSI. Chưa chạy bản sửa trên emulator local |
+| Raw CI2 log/artifact download | **Không tải được**, cả job log và artifact API35 đều EOF ở artifact hosts ngoài allowlist. Không có full dump CI2 để kết luận nhân quả chắc chắn |
+
+Lượt CI mới được người dùng yêu cầu sẽ chạy từ corrective push trên đúng nhánh. Kết quả trước đó **không chứng nhận bản sửa này**; chỉ merge nếu mọi gate bắt buộc của đúng SHA xanh, không tính missing/skipped/unrun là PASS. Không release/tag/signing change.
+
 ## [HLM-CHECKPOINT]
 
-- Nhánh Arena cố định; PR7 chưa merge; commit đầu6026c9b có CI1FAIL. Bản sửa callback/version assertion được đưa vào commit tiếp theo trên cùng nhánh để chạy lượtCI2 vừa được duyệt.
-- Kiến trúc: đầy đủ Tactile + VPN riêng, config-only/lazy/opt-in; native/JNI/DSL/assets vẫn baseline;2.3.1/vc8.
-- CI1: Tier1PASS, Android build và hai-APK auditPASS, unit269/277 (8FAIL), KVM31/35 đủ10/API và scenariosPASS; releaseSKIPPED. Không mang kết quả này sang chứng nhận commit mới.
-- Bản sửa trướcCI2: portable/source guardsPASS,30 production sources limited-compilePASS,72 Kotlin/KTS syntax0errors. Hai callback main async/deadline chung và immediate removal; test vẫn đủ277, deadline siết32/33ms; notification assert vẫn so toàn chuỗi theo version build.
-- Chấp thuận mới: push bản sửa +1 lượt PR CI, không tự retry; merge chỉ nếu all-green. Main CI có thể tự chạy sau merge theo cấu hình đã thông báo. Không publish; v2.3.0/tag/APK và production identity giữ nguyên. Kết quảCI2/merge được ghi tại PR, không suy từ snapshot trướcCI2 này.
+- Nhánh Arena `arena/bda1193c-vinext-tactile`; parent bản sửa99a98ba; PR7 vẫn mở, chưa merge. Bản sửa owned-task isolation + Settings/OS-Back regression + pre-teardown diagnostic đã viết, chờ corrective push/CI được người dùng yêu cầu.
+- Kiến trúc: đầy đủ Tactile + VPN riêng, config-only/lazy/opt-in;2.3.1/vc8, native/JNI/DSL/assets giữ baseline. Không đổi production để ép test focus.
+- CI1/run52885385175/head6026c9b: unit269/277 (8FAIL), KVM31/35 và auditPASS. CI2/run52895587534/head99a98ba: **unit277/277, Tier1, cả hai APK audit và KVM31PASS**; KVM35Gate4/5FAIL do window focus; Tactile35/replays/host chưa chạy; releaseSKIPPED.
+- Local lần sửa focus: portable/native/Wasm/Node3962/Python51PASS; source277+10/PSI73 lỗi0/shell/diffPASS. Android chưa chạy local; causal attribution cho CI2 còn giới hạn như mục11.
+- Người dùng đã duyệt rõ fix+push để chạy CI kế tiếp. Không tự retry/bypass/merge khi đỏ/publish. Chỉ conditional merge sau all-green đúng head; automatic main CI sau merge đã được duyệt trước. v2.3.0/tag/APK và signing identity giữ nguyên.
