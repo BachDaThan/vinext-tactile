@@ -210,7 +210,7 @@ Upstream runner source có `killEmulator()` gọi `adb emu kill` không đặt d
 
 Cập nhật này chỉ là báo cáo local + trạng thái PR comment; **không source change/commit/push/new CI/release**.
 
-## 14. Log người dùng chốt teardown emulator; bản sửa lifecycle đang local
+## 14. Log người dùng chốt teardown emulator — snapshot trước corrective push054a8f6
 
 Người dùng đã dán đầy đủ log action sau yêu cầu ở mục13. Đuôi log có thứ tự rõ:
 
@@ -226,7 +226,7 @@ Error: The operation was canceled.
 
 [Upstream emulator-manager.ts](https://github.com/ReactiveCircus/android-emulator-runner/blob/v2/src/emulator-manager.ts) gọi `killEmulator → adb emu kill → await exec.exec(...)` không đặt deadline. [main.ts](https://github.com/ReactiveCircus/android-emulator-runner/blob/v2/src/main.ts) chờ nó sau khi custom script đã xong. **Nguyên nhân pipeline kéo tới40m là teardown phụ thuộc vô hạn vào console này.** Chưa kết luận nguyên nhân nội bộ khiến console không trả lời; các warning ColorBuffer không tự chứng minh app hỏng hoặc là nguyên nhân hang.
 
-### Bản sửa thực đã viết, chưa commit/push/CI
+### Bản sửa tại thời điểm trước push; kết quả sau đó ở mục15–16
 
 - Thay action sở hữu shutdown bằng `scripts/run_owned_emulator.py` (Python stdlib/Linux). Cài đúng system image bằng setup SDK hiện có; AVD tạm riêng; giữ API31/35, pixel_6, google_apis/x86_64, KVM bắt buộc,3072MiB/2cores và flags GPU/animations như trước. Không đổi default keyboard theo action cũ.
 - Tự `Popen(start_new_session=True)` emulator thật, lưu PID/PGID của chính nó. Giữ leader bằng `waitid(WNOWAIT)` tới cuối để tránh PID reuse. Không `adb emu kill`, kill-server, pkill hoặc dò/kết liễu emulator khác theo tên/port. Kiểm port rảnh và actual SDK đúng matrix trước khi chạy payload.
@@ -259,10 +259,53 @@ Cùng nhánh Arena, HEAD/remote vẫn75f07a0; main3f40d3f. Không còn PR mở t
 
 Trước corrective push, snapshot lại tái tạo Git HEAD ởbase1dd1e82. Guard dừng **trước commit/push/CI**; đã stage toàn tree, fetch remote75f07a0, kiểm source trùng remote ngoại trừ đúng8 file sửa chủ đích, rồi CAS update-ref về75f07a0. Staged tree hash giữ nguyên; không reset/checkout/force-push/ghi đè source. Tool cache bị loại khỏi snapshot; đã tải lại parser YAML và chạy lại toàn bộ portable/source checks PASS trên tree bảo toàn.
 
+## 15. Đóng lifecycle fix: PR8 + main đều SUCCESS, không phát hành tự động
+
+Corrective commit **054a8f67a80461e8351c7ca686b1c90503f99e44** đã normal-push trên cùng nhánh, [PR8](https://github.com/BachDaThan/vinext-tactile/pull/8) merge có điều kiện thành **3612c4415e355127e5169b14a489c820dbe51e87**. Tested PR merge85ac44c7 và main3612c441 có cùng tree **bf94048e1b45b8c94489cd0c04c203b2ba67dba0**. Không đổi nhánh/force-push/bypass.
+
+| Evidence thực đọc qua GitHub run/jobs/check annotations | PR CI53001891846/attempt1 | Main CI53003200510/attempt1 |
+|---|---|---|
+| Overall /4mandatory jobs | SUCCESS /4SUCCESS | SUCCESS /4SUCCESS |
+| Unit /2real APK audits, CI-only signing | 277/277,0fail/skip/inventory mismatch; auditPASS | 277/277,0fail/skip/inventory mismatch; auditPASS |
+| API31 /API35 | 10/10 mỗi API; job6m06s /6m16s | 10/10 mỗi API; job6m46s /6m24s |
+| Production publish | SKIPPED, chưa được duyệt ở giai đoạn này | SKIPPED, chưa được duyệt ở giai đoạn này |
+
+Cả4job KVM xác nhận **SIGKILL sau TERM grace, group quiet, leader reaped**, không miễn test failure. Thời gian bảng là toàn job, không phải số đo riêng teardown. [PR verification](https://github.com/BachDaThan/vinext-tactile/pull/8#issuecomment-8260133185), [main verification](https://github.com/BachDaThan/vinext-tactile/pull/8#issuecomment-8260343316). Một raw-log fetch vẫn EOF tại results-receiver; full lifecycleJSON không tải độc lập. Main cũ52980739786 vẫnCANCELLED, không đổi thànhPASS.
+
+## 16. Manual release mới bị Maven429; sửa provisioning SDK test ở local
+
+Người dùng sau đó duyệt `authorize_v231_release → approve_one_v231_release`: **1workflow manual đầy đủ**, chỉ publish v2.3.1/Core+optionalPlugin+existing OTA assets/Latest khi mọi gate đạt, cùng signing identity, không retry hoặc chạm v2.3.0. Đã dispatch đúng1run [53069042705/attempt1](https://github.com/BachDaThan/vinext-tactile/actions/runs/53069042705), head3612c441. **OverallFAILURE**: Tier1PASS, cả API31/35PASS10/10 (4m53s/4m56s), Tier2 **26PASS/251failures/0errors/0skipped** trên277records/14XML; APK audit bằng khóaCI-only vẫnPASS. Production job164334203415 **SKIPPED, chưa ký/upload**, không có tag/release v2.3.1. [Report đầy đủ](https://github.com/BachDaThan/vinext-tactile/pull/8#issuecomment-8270212217). Secret-metadata query ở sandbox bị403; không suy ra khóa sai/thiếu vì job ký chưa chạy. Không yêu cầu/đọc giá trị secret, không tạo/đổi khóa.
+
+**Root có log trực tiếp:** `MavenArtifactFetcher` ném `AssertionError` do tải JAR `android-all-instrumented` bị **HTTP429** từ Maven Central (11/14/15-i7 xuất hiện trong full log người dùng). `check_android_results.py` tổng hợp đúng, không phải nguồn lỗi. `errors=0`, `incomplete=false`, `inventory_mismatches={}` chỉ nói về kiểu record/inventory; **không biến251setup failures thành testPASS**.
+
+Đã đối chiếu đúng [Robolectric4.14.1 commit2659448b](https://github.com/robolectric/robolectric/tree/2659448b30bee335f909557629d555bbe3d43495): `MavenDependencyResolver` mặc định dùng `.m2/repository`, khác artifact cache của `setup-gradle`; `LegacyDependencyResolver`/`LocalDependencyResolver` hỗ trợ directory offline và ném lỗi nếu thiếu JAR, không fetch fallback. `SandboxManager` dùng max-supported SDK35 cho compile resources, `AndroidTestEnvironment.loadAppPackage_measured` gọi `compileSdk.getJarPath()`: vì vậy test runtimeAPI26 vẫn có thể cần JARAndroid15, **không phải tự đổi runtime test thành API35**.
+
+Bản sửa local mới, **chưa commit/push/CI**:
+
+- Giữ library4.14.1; stage đúng5SDK trong `DefaultSdkProvider`: API26=`8.0.0_r4-robolectric-r1-i7`,30=`11-robolectric-6757853-i7`,31=`12-robolectric-7732740-i7`,34=`14-robolectric-10818077-i7`,35=`15-robolectric-12650502-i7`. Không lọc `enabledSdks`, đổi `@Config` hoặc hạ coverage.
+- Mỗi SDK có **một resolvable/non-consumable/non-transitive Gradle configuration riêng**; không dồn5version cùng module vào1configuration rồi bị conflict resolution chỉ giữ version cao nhất. JAR là Gradle dependency thông thường, vào `caches/modules-2` do setup-gradle hiện có quản lý, không thêm cache chồng lên signing/project build hoặc mirror khác.
+- `prepareRobolectricSdks` dùng `Sync` vào riêng `android/app/build/robolectric-sdks`, bỏ stale files; yêu cầu đủ đúng tên5JAR, readable/nonempty, ZIP mở được và có Activity/Build classes. Đây là sanity validation của artifact Gradle, **không tuyên bố độc lập xác thực upstream SHA256**.
+- Test task luôn `dependsOn` preparation, đặt `robolectric.offline=true`, `dependency.dir` local, `usePreinstrumentedJars=true`. **Không cache/reuse kết quả unit tests** (`upToDateWhen=false`, `doNotCacheIf=true`); chỉ cache dependency.
+- CI prefetch trước test, deadline **6m +TERM/KILL30s**, pipefail+tee và annotate log riêng. Thiếu SDK/repository không dùng được thì dừng; exact inventory checker vẫn fail-closed nếu chưa có test. Không retry workflow/test, bỏ gate, fakeSDK hay fetch framework từ trong test.
+- Giữ unit execution20m/task12m/job35m, KVM40m/focus8s/API31+35, app/native/JNI/assets/device payload và **toàn bộ production-release job byte-identical** so với054a8f6. Thêm6mutation groups:16workflow-contract tests tổng cộng, chặn mấtSDK, collapse versions, archive/inventory bỏ sót, network fallback/cached test results, timeout/status/order/diagnostic regression.
+
+| Validation local bản sửa provisioning | Kết quả / giới hạn |
+|---|---|
+| `make validate` | PASS source-only,33XML/18JNI; inventory vẫn277unit+10instrumented |
+| `make test` | PASS native/BS/Wasm/assets, Node3962, Python75=14report+6inventory+23APKparser+16workflow+16real process tests |
+| Đối chiếu5JAR version + local-resolver semantics | PASS trên source upstream thật tại immutable2659448b; không phải execution Robolectric |
+| Real PyYAML6.0.3 parse /bash-n mọi run block /Pythoncompile /diff | PASS;35m/40m/API31+35/manual-only-release giữ nguyên |
+| GradleKotlinDSL/preparation cold+warm/277Androidunit mới | **NOT RUN**: sandbox thiếu Java/javac/Gradle/AndroidSDK; không có real framework JAR được tải/chạy local, không giảAndroidPASS |
+
+**Giới hạn:** cache giảm việc tải lại và tách lỗi provisioning khỏi assertion, nhưng không bảo đảm Maven không bao giờ429. Cold cache vẫn cần repository khả dụng; nếu upstream tiếp tục chặn thì preparation phảiFAIL trong deadline, không được coi làPASS. Thiếu phép chạy thực tế nên chưa gọi bản sửa mới là CI-green. Ba edge-review: không thêm Activity/coroutine/runtime leak (runtime source không đổi); mất mạng ở preparation bị chặn trước test, test resolver không fallback; cache chỉ chứa SDK public, không cache/đổi keystore hoặc quyền Android.
+
+Người dùng đã chọn **`authorize_robolectric_provision_fix_delivery → approve_pr_main_release_once`**: duyệt commit/push bản sửa trên cùng nhánh, PR mới và **1PR CI**; chỉ merge khi mọi mandatory gate xanh, theo dõi **main CI tự động**, sau đó **1manual full release workflow** trên main sau fix để ký khóa hiện có/publish v2.3.1+Latest. Tổng3workflow; dừng nếu bất kỳ gate/khóa ký lỗi, không tự retry/bypass/ghi đè v2.3.0. Đây là approval mới cho fix mới, không tái dùng allowance53069042705 đã thất bại.
+
 ## [HLM-CHECKPOINT]
 
-- Nhánh cố định `arena/bda1193c-vinext-tactile`, HEAD/remote75f07a0; PR7 đã merge trước đó thành main3f40d3f sau CI3 SUCCESS. Bản sửa CI teardown mới **chưa commit/push**,8files worktree (workflow/Makefile/guards/validator/new runner+16tests/report).
-- Log người dùng xác nhận mainAPI31 hoàn tất10/10, cả2 replay và host checks rồi kẹt `Terminate Emulator`; overall52980739786 vẫnCANCELLED/40m. Root pipeline: upstream `adb emu kill` await không deadline; không suy đoán root nội bộ graphics/console.
-- Runner mới sở hữu process group/PID, pin WNOWAIT, kernel TERM2s→KILL2s/verify/reap; status/cancel fail-closed, no test retry, no app/payload change, giữ40m/8s/API31+35. Native/Plugin/v2.3.0/signing không đổi.
-- Local **make testPASS (Node3962/Python69/native/Wasm), source277+10/YAML/Python/shell/diffPASS,16real Linux process testsPASS**. New runner Android/KVM **NOT RUN**, preflightBLOCKED2 chính xác. Cần CI mới, không mang green cũ qua runner mới.
-- Người dùng đã duyệt `approve_ci_conditional_merge`: tiếp theo commit/push cùng nhánh, PR mới và1PR CI, conditional merge sau all-green; main CI tự động đã được duyệt. Không retry/bypass/publish; restoration release vẫn chưa được duyệt.
+- Nhánh cố định `arena/bda1193c-vinext-tactile`, HEAD/remote054a8f6; main3612c441. PR8 đã merge bình thường sau PR53001891846PASS, automatic main53003200510PASS; không xóa nhánh/đổiv2.3.0. API31+35 teardown mới đã có evidence thật quiet/reaped.
+- Manual-release allowance **1/1 đã dùng** bởi53069042705/attempt1/FAILURE. Tier2Maven429:26PASS/251FAIL; KVM cả2API10/10PASS, production sign/publishSKIPPED. Không tag/releasev2.3.1; secret readiness chưa được chứng minh. Không retry/bypass/publication sau failure.
+- Full log mới xác nhận cả11/14/15 framework JAR bị429, parser đúng. Fix mới local ở5files: workflow, app Gradle, workflow checker+16mutation tests, report này; **chưa commit/push/new CI**. Runtime/native/device assertions và release job không đổi.
+- Kiến trúc mới:5SDKconfig tách riêng → Gradle artifact cache → Sync/check5JAR → mandatory offline local SDK resolver; unit results phải chạy mới. Cold upstream failure vẫnFAIL, không promise outage bypass.
+- Local portable/source checksPASS (Node3962/Python75/native,277+10source/YAML/shell/upstream versions). **Gradle/Android run của fix mới NOT RUN** do toolchain sandbox thiếu; cần CI thật sau approval.
+- Đã duyệt `approve_pr_main_release_once`: tiếp theo commit/push cùng nhánh +1PR CI → merge chỉ all-green → main CI tự động →1manual full release workflow nếu main xanh. Tổng3workflow được duyệt; dừng ở bất kỳ failure, không auto retry, không đổi signing identity/v2.3.0. Snapshot kiểm chứng local ở trên là trước corrective push mới.

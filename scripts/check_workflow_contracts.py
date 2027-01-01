@@ -4,9 +4,19 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# DefaultSdkProvider at Robolectric4.14.1 commit2659448b; reviewed against every
+# @Config SDK in the real unit inventory, plus its API35 compile-resource SDK.
+ROBOLECTRIC_SDKS = {
+    26: "8.0.0_r4-robolectric-r1-i7",
+    30: "11-robolectric-6757853-i7",
+    31: "12-robolectric-7732740-i7",
+    34: "14-robolectric-10818077-i7",
+    35: "15-robolectric-12650502-i7",
+}
+SDK_PREPARE = "timeout --signal=TERM --kill-after=30s 6m gradle -p android :app:prepareRobolectricSdks --no-daemon --stacktrace 2>&1 | tee build/reports/robolectric-sdks.log"
 
 
-def check(workflow, kvm, audit, runner=None):
+def check(workflow, kvm, audit, runner=None, gradle=None):
     errors = []
 
     def need(condition, message):
@@ -56,6 +66,44 @@ def check(workflow, kvm, audit, runner=None):
          "Unit tier must build both modules and execute Core tests")
     need("--suite unit" in workflow and "check_release_build.sh" in workflow, "Exact unit and real APK gates required")
     need("gh release" not in audit and "action-gh-release" not in audit, "Disposable CI identity must never publish")
+
+    # These are source guards, not proof that Gradle resolved/executed Android.
+    if gradle is None:
+        gradle = (ROOT / "android/app/build.gradle.kts").read_text()
+    sdk_map = re.search(r"^val robolectricSdkVersions = linkedMapOf\(\n(.*?)^\)", gradle, re.M | re.S)
+    pairs = re.findall(r'^\s+(\d+) to "([^"]+)",$', sdk_map.group(1), re.M) if sdk_map else []
+    need(len(pairs) == len(ROBOLECTRIC_SDKS) and {int(k): v for k, v in pairs} == ROBOLECTRIC_SDKS,
+         "Stage every exact SDK26/30/31/34/35 i7 artifact, including compile resources")
+    for token in ('val robolectricVersion = "4.14.1"', 'testImplementation("org.robolectric:robolectric:$robolectricVersion")',
+                  'robolectricSdkVersions.map { (sdk, version) ->', 'configurations.create("robolectricSdk$sdk")',
+                  'isCanBeConsumed = false', 'isCanBeResolved = true', 'isTransitive = false',
+                  'dependencies.add(configuration.name, "org.robolectric:android-all-instrumented:$version")',
+                  'tasks.registering(Sync::class)', 'from(robolectricSdkConfigurations)', 'into(robolectricSdkDirectory)',
+                  'duplicatesStrategy = DuplicatesStrategy.FAIL', 'check(jars.map { it.name }.toSet() == expected)',
+                  'file.canRead() && file.length() > 0', 'ZipFile(file).use',
+                  'jar.getEntry("android/app/Activity.class") != null', 'jar.getEntry("android/os/Build.class") != null'):
+        need(token in gradle, "Missing pinned/cacheable/complete SDK staging contract: " + token)
+    need('tasks.withType<Test>().configureEach {' in gradle, "Configure the real Gradle unit tasks")
+    unit_task = gradle.split('tasks.withType<Test>().configureEach {', 1)[-1]
+    for token in ('dependsOn(prepareRobolectricSdks)', 'systemProperty("robolectric.offline", "true")',
+                 'outputs.upToDateWhen { false }',
+                 'outputs.doNotCacheIf("Required unit gate must execute in this invocation") { true }',
+                  'systemProperty("robolectric.dependency.dir", robolectricSdkDirectory.get().asFile.absolutePath)',
+                  'systemProperty("robolectric.usePreinstrumentedJars", "true")', 'timeout.set(Duration.ofMinutes(12))'):
+        need(token in unit_task, "Unit tests must retain offline SDK resolution, full preparation and deadline: " + token)
+    need('robolectric.dependency.repo.url' not in gradle and 'robolectric.enabledSdks' not in gradle,
+         "Do not restore test-time framework downloads or narrow the SDK matrix")
+    tier2_match = re.search(r"^  tier2-robolectric:\n(.*?)(?=^  [\w-]+:\n|\Z)", workflow, re.M | re.S)
+    tier2 = tier2_match.group(1) if tier2_match else ""
+    prepare = tier2.find(SDK_PREPARE)
+    execute = tier2.find(':app:assembleDebug :plugin:assembleDebug :app:testDebugUnitTest')
+    need(0 <= prepare < execute, "Bounded cached SDK preparation must precede unchanged full unit execution")
+    need('set -euo pipefail\n          mkdir -p build/reports\n          ' + SDK_PREPARE in tier2,
+         "SDK preparation must propagate download/tee failures, never claim test PASS")
+    need('annotate_ci_failure.py build/reports/robolectric-sdks.log build/reports/tier2.log' in tier2,
+         "Retain explicit framework acquisition diagnostics")
+    need('    timeout-minutes: 35\n' in tier2 and 'timeout --signal=TERM --kill-after=30s 20m gradle' in tier2,
+         "Do not inflate the unit job or execution timeout")
 
     # Lifecycle ownership is part of CI correctness, not a reason to waive tests.
     tier3_match = re.search(r"^  tier3-kvm-emulator:\n(.*?)(?=^  [\w-]+:\n|\Z)", workflow, re.M | re.S)

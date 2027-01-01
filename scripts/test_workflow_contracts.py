@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Mutations of real workflow sources, not Android/application test replacements."""
 import unittest
-from check_workflow_contracts import ROOT, check
+from check_workflow_contracts import ROOT, ROBOLECTRIC_SDKS, SDK_PREPARE, check
 
 
 class WorkflowContractsTests(unittest.TestCase):
@@ -9,6 +9,7 @@ class WorkflowContractsTests(unittest.TestCase):
         self.workflow = (ROOT / ".github/workflows/android.yml").read_text()
         self.kvm = (ROOT / "scripts/run_kvm_tests.sh").read_text()
         self.audit = (ROOT / "scripts/check_release_build.sh").read_text()
+        self.gradle = (ROOT / "android/app/build.gradle.kts").read_text()
 
     def test_actual_sources_keep_all_guards_and_both_isolated_device_phases(self):
         self.assertEqual(check(self.workflow, self.kvm, self.audit), [])
@@ -17,6 +18,69 @@ class WorkflowContractsTests(unittest.TestCase):
         before = '"Two isolated phases: VPN without grants/Plugin, then enabled Tactile + companion"'
         self.assertIn(before, self.workflow)
         self.assertTrue(check(self.workflow.replace(before, before[1:-1]), self.kvm, self.audit))
+
+    def test_each_pinned_runtime_and_compile_resource_sdk_is_required(self):
+        for sdk, version in ROBOLECTRIC_SDKS.items():
+            line = f'    {sdk} to "{version}",\n'
+            self.assertIn(line, self.gradle)
+            with self.subTest(sdk=sdk):
+                self.assertTrue(check(self.workflow, self.kvm, self.audit, gradle=self.gradle.replace(line, "")))
+        self.assertTrue(check(self.workflow, self.kvm, self.audit, gradle=self.gradle.replace('-i7"', '-i6"')))
+        self.assertTrue(check(self.workflow, self.kvm, self.audit, gradle=self.gradle.replace('"4.14.1"', '"4.15"')))
+
+    def test_sdks_cannot_collapse_to_the_highest_module_version_or_be_transitive(self):
+        for before, after in (('configurations.create("robolectricSdk$sdk")', 'configurations.create("oneSdkOnly")'),
+                              ('robolectricSdkVersions.map { (sdk, version) ->', 'robolectricSdkVersions.toList().takeLast(1).map { (sdk, version) ->'),
+                              ('isCanBeResolved = true', 'isCanBeResolved = false'),
+                              ('isTransitive = false', 'isTransitive = true'),
+                              ('from(robolectricSdkConfigurations)', 'from(robolectricSdkConfigurations.last())')):
+            self.assertIn(before, self.gradle)
+            with self.subTest(mutation=before):
+                self.assertTrue(check(self.workflow, self.kvm, self.audit, gradle=self.gradle.replace(before, after)))
+
+    def test_sdk_staging_must_be_complete_readable_and_an_android_archive(self):
+        for before, after in (('check(jars.map { it.name }.toSet() == expected)', 'check(jars.isNotEmpty())'),
+                              ('file.canRead() && file.length() > 0', 'true'),
+                              ('ZipFile(file).use', 'emptyList<Any>().forEach'),
+                              ('jar.getEntry("android/app/Activity.class") != null', 'true'),
+                              ('jar.getEntry("android/os/Build.class") != null', 'true'),
+                              ('duplicatesStrategy = DuplicatesStrategy.FAIL', 'duplicatesStrategy = DuplicatesStrategy.INCLUDE')):
+            self.assertIn(before, self.gradle)
+            with self.subTest(mutation=before):
+                self.assertTrue(check(self.workflow, self.kvm, self.audit, gradle=self.gradle.replace(before, after)))
+
+    def test_test_worker_cannot_download_frameworks_or_narrow_the_sdk_matrix(self):
+        for before, after in (('tasks.withType<Test>().configureEach {', 'tasks.withType<Sync>().configureEach {'),
+                              ('dependsOn(prepareRobolectricSdks)', ''),
+                              ('outputs.upToDateWhen { false }', 'outputs.upToDateWhen { true }'),
+                              ('outputs.doNotCacheIf("Required unit gate must execute in this invocation") { true }', ''),
+                              ('systemProperty("robolectric.offline", "true")', 'systemProperty("robolectric.offline", "false")'),
+                              ('systemProperty("robolectric.dependency.dir", robolectricSdkDirectory.get().asFile.absolutePath)', ''),
+                              ('systemProperty("robolectric.usePreinstrumentedJars", "true")', '')):
+            self.assertIn(before, self.gradle)
+            with self.subTest(mutation=before):
+                self.assertTrue(check(self.workflow, self.kvm, self.audit, gradle=self.gradle.replace(before, after)))
+        for extra in ('systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")',
+                      'systemProperty("robolectric.enabledSdks", "35")'):
+            self.assertTrue(check(self.workflow, self.kvm, self.audit, gradle=self.gradle + extra))
+
+    def test_framework_preparation_is_bounded_fail_closed_and_before_tests(self):
+        prefix = 'set -euo pipefail\n          mkdir -p build/reports\n          ' + SDK_PREPARE
+        execute = ':app:assembleDebug :plugin:assembleDebug :app:testDebugUnitTest'
+        for mutation in (self.workflow.replace(SDK_PREPARE, 'echo not-prepared'),
+                         self.workflow.replace('6m gradle -p android :app:prepareRobolectricSdks', '60m gradle -p android :app:prepareRobolectricSdks'),
+                         self.workflow.replace(prefix, prefix.replace('set -euo pipefail', 'set -eu')),
+                         self.workflow.replace(SDK_PREPARE, 'echo deferred').replace(execute, execute + '\n          ' + SDK_PREPARE)):
+            self.assertTrue(check(mutation, self.kvm, self.audit))
+
+    def test_framework_diagnostics_and_original_unit_deadlines_cannot_be_removed(self):
+        for before, after in (('annotate_ci_failure.py build/reports/robolectric-sdks.log build/reports/tier2.log', 'annotate_ci_failure.py build/reports/tier2.log'),
+                              ('timeout-minutes: 35', 'timeout-minutes: 95'),
+                              ('20m gradle -p android', '60m gradle -p android')):
+            self.assertIn(before, self.workflow)
+            self.assertTrue(check(self.workflow.replace(before, after), self.kvm, self.audit))
+        self.assertTrue(check(self.workflow, self.kvm, self.audit,
+                              gradle=self.gradle.replace('Duration.ofMinutes(12)', 'Duration.ofMinutes(120)')))
 
     def test_unbounded_emulator_action_or_larger_timeout_or_missing_matrix_is_rejected(self):
         for before, after in (("python3 scripts/run_owned_emulator.py --api", "reactivecircus/android-emulator-runner@v2 --api"),

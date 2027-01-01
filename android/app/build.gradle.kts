@@ -1,6 +1,7 @@
 import java.io.File
 import java.time.Duration
 import java.util.Base64
+import java.util.zip.ZipFile
 
 plugins {
     id("com.android.application")
@@ -8,6 +9,53 @@ plugins {
 }
 
 val releaseSigningDir = layout.buildDirectory.dir("signing").get().asFile
+
+// Robolectric 4.14.1 uses these exact preinstrumented versions. API35 is also
+// its compile-resource SDK, including when a test's runtime SDK is API26.
+val robolectricVersion = "4.14.1"
+val robolectricSdkVersions = linkedMapOf(
+    26 to "8.0.0_r4-robolectric-r1-i7",
+    30 to "11-robolectric-6757853-i7",
+    31 to "12-robolectric-7732740-i7",
+    34 to "14-robolectric-10818077-i7",
+    35 to "15-robolectric-12650502-i7",
+)
+val robolectricSdkDirectory = layout.buildDirectory.dir("robolectric-sdks")
+// Separate configurations are essential: one configuration with five versions
+// of the same module would resolve only the highest version, dropping SDKs.
+val robolectricSdkConfigurations = robolectricSdkVersions.map { (sdk, version) ->
+    configurations.create("robolectricSdk$sdk") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+        isTransitive = false
+        resolutionStrategy.failOnVersionConflict()
+    }.also { configuration ->
+        dependencies.add(configuration.name, "org.robolectric:android-all-instrumented:$version")
+    }
+}
+val prepareRobolectricSdks by tasks.registering(Sync::class) {
+    group = "verification"
+    description = "Stage all pinned Robolectric SDKs from Gradle's cache for the offline SDK resolver"
+    from(robolectricSdkConfigurations)
+    into(robolectricSdkDirectory)
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    inputs.property("robolectricVersion", robolectricVersion)
+    doLast {
+        val expected = robolectricSdkVersions.values.map { "android-all-instrumented-$it.jar" }.toSet()
+        val jars = destinationDir.listFiles()?.filter { it.isFile } ?: emptyList()
+        check(jars.map { it.name }.toSet() == expected) {
+            "Missing or unexpected Robolectric SDKs: expected=$expected, actual=${jars.map { it.name }}"
+        }
+        jars.forEach { file ->
+            check(file.canRead() && file.length() > 0) { "Unreadable/empty SDK: $file" }
+            ZipFile(file).use { jar ->
+                check(jar.getEntry("android/app/Activity.class") != null &&
+                    jar.getEntry("android/os/Build.class") != null) { "Not an Android SDK JAR: $file" }
+            }
+            logger.lifecycle("Robolectric SDK staged: ${file.name} (${file.length()} bytes)")
+        }
+    }
+}
 
 android {
     namespace = "com.vinext.tactile"
@@ -139,11 +187,11 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.input:input-motionprediction:1.0.0-beta04")
 
-    // Tier 2: Multi-SDK Robolectric unit tests (API 26..36)
+    // Tier 2: Robolectric unit SDKs 26/30/31/34/35; compileSdk36 is not runtime evidence.
     testImplementation("junit:junit:4.13.2")
     // Actual JSON runtime for plain-JVM loopback HTTP tests, never the Android mockable stub.
     testImplementation("org.json:json:20240303")
-    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("org.robolectric:robolectric:$robolectricVersion")
     testImplementation("androidx.test:core:1.6.1")
     testImplementation("androidx.test.ext:junit:1.2.1")
 
@@ -155,10 +203,17 @@ dependencies {
 }
 
 tasks.withType<Test>().configureEach {
-    // Keep unavailable framework downloads or a wedged test from consuming the
-    // whole CI job before its diagnostic/report-upload steps can run.
+    // Resolve through Gradle (and setup-gradle's dependency cache) before any
+    // test starts, then never let Robolectric download SDKs into its separate .m2.
+    dependsOn(prepareRobolectricSdks)
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", robolectricSdkDirectory.get().asFile.absolutePath)
+    systemProperty("robolectric.usePreinstrumentedJars", "true")
+    // Cache framework artifacts, not prior unit-test executions/results.
+    outputs.upToDateWhen { false }
+    outputs.doNotCacheIf("Required unit gate must execute in this invocation") { true }
+    // Keep a wedged test from consuming the whole job before report upload.
     timeout.set(Duration.ofMinutes(12))
-    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
     systemProperty("sun.net.client.defaultConnectTimeout", "20000")
     systemProperty("sun.net.client.defaultReadTimeout", "60000")
     testLogging {

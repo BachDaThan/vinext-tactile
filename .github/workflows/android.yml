@@ -59,6 +59,12 @@ jobs:
         run: bash scripts/setup_android_ci.sh
       - name: Verify existing PKCS12 contract and error handling on JDK17
         run: bash scripts/test_keystore.sh
+      - name: Prepare all pinned Robolectric SDKs in the Gradle dependency cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/reports
+          timeout --signal=TERM --kill-after=30s 6m gradle -p android :app:prepareRobolectricSdks --no-daemon --stacktrace 2>&1 | tee build/reports/robolectric-sdks.log
       - name: Build Core + optional companion and execute all unit tests
         shell: bash
         run: |
@@ -67,7 +73,7 @@ jobs:
           timeout --signal=TERM --kill-after=30s 20m gradle -p android :app:assembleDebug :plugin:assembleDebug :app:testDebugUnitTest --no-daemon --stacktrace 2>&1 | tee build/reports/tier2.log
       - name: Annotate Android compile/test failures
         if: failure()
-        run: python3 scripts/annotate_ci_failure.py build/reports/tier2.log
+        run: python3 scripts/annotate_ci_failure.py build/reports/robolectric-sdks.log build/reports/tier2.log
       - name: Require exact 277 executions, including restored Tactile and independent Gate; skipped is failure
         if: always()
         run: python3 scripts/check_android_results.py --suite unit --out build/reports/tier2.json
